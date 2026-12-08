@@ -3,9 +3,13 @@
 Built on the standard library only. A daemon that has to run on a locked-down
 host should not need a dependency tree to say hello.
 
-The CLI boundary is kept clean on purpose: every command returns an exit
-code and prints a message a human can act on. A traceback is a bug report
-about the tool, never an answer to the operator's question.
+The CLI is the only place that knows about argument parsing. Every command
+has a handler that takes a ``Config`` and returns an exit code, so the
+commands are testable without a subprocess.
+
+The CLI boundary is also where exceptions become messages. A traceback is a
+bug report about the tool, never an answer to the operator's question, so
+``main`` catches everything and prints one line.
 """
 
 from __future__ import annotations
@@ -191,9 +195,7 @@ def _cmd_log(args: argparse.Namespace) -> int:
 
 
 def _cmd_rollback(args: argparse.Namespace) -> int:
-    from daedalia.rollback_cli import run_rollback
-
-    return run_rollback(
+    return _run_rollback(
         _resolve_config(args),
         last=args.last,
         entry_id=args.id,
@@ -206,6 +208,93 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     from daedalia.doctor import run_doctor
 
     return run_doctor(_resolve_config(args))
+
+
+# -- rollback -------------------------------------------------------------
+def _rollback_state(entry: object) -> str:
+    """Describe how a journal entry would be undone."""
+    undo_kind = getattr(entry, "undo_kind", "")
+    if undo_kind == "command":
+        return "inverse command"
+    if getattr(entry, "created", False):
+        return f"created {getattr(entry, 'target', '')}"
+    return f"changed {getattr(entry, 'target', '')}"
+
+
+def _run_rollback(
+    cfg: Config,
+    last: int = 1,
+    entry_id: str = "",
+    confirmed: bool = False,
+    list_only: bool = False,
+) -> int:
+    """Roll back the most recent mutation, or a named one.
+
+    * ``list_only`` shows what can be undone and changes nothing.
+    * ``entry_id`` selects one entry.
+    * ``last`` selects the N most recent pending entries.
+
+    Restoring is a mutation, so it refuses without ``--yes`` exactly as
+    ``daedalia run`` does.
+    """
+    from daedalia import rollback
+    from daedalia.evidence import Record, append
+
+    entries = rollback.pending_entries(cfg)
+
+    if list_only:
+        if not entries:
+            print("nothing to roll back")
+            return 0
+        print(f"{len(entries)} pending rollback(s):")
+        for entry in entries:
+            print(f"  {entry.id}  {entry.timestamp}  {entry.action:20} {_rollback_state(entry)}")
+        return 0
+
+    if entry_id:
+        match = next((item for item in entries if item.id == entry_id), None)
+        if match is None:
+            print(f"no pending rollback with id {entry_id}")
+            return 2
+        targets = [match]
+    else:
+        if last <= 0:
+            print("nothing to roll back")
+            return 0
+        targets = list(reversed(entries))[:last]
+
+    if not targets:
+        print("nothing to roll back")
+        return 0
+
+    print(f"{len(targets)} rollback(s) selected:")
+    for entry in targets:
+        print(f"  {entry.id}  {entry.action:20} {_rollback_state(entry)}")
+
+    if not confirmed:
+        print("\nrefusing to roll back without --yes")
+        print("  re-run with --yes to restore")
+        return 3
+
+    failures = 0
+    for entry in targets:
+        ok, message = rollback.restore(cfg, entry)
+        if ok:
+            rollback.mark_rolled_back(cfg, entry)
+        else:
+            failures += 1
+        print(f"  [{'OK' if ok else 'FAIL'}] {entry.id}: {message}")
+        append(
+            cfg,
+            Record(
+                command="rollback",
+                target=entry.action,
+                action="write",
+                status="ok" if ok else "fail",
+                detail={"rollback_id": entry.id, "message": message},
+            ),
+        )
+    return 0 if failures == 0 else 1
 
 
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {

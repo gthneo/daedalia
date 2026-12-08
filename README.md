@@ -74,6 +74,10 @@ daedalia check connectivity
 
 # 5. See the evidence trail
 daedalia log --last 20
+
+# 6. Undo the last thing that changed something
+daedalia rollback --list
+daedalia rollback --last 1 --yes
 ```
 
 ---
@@ -84,13 +88,23 @@ Configuration lives in `~/.config/daedalia/` by default, or `--config-dir` to
 override. It is plain YAML so it diffs cleanly and can be committed to a
 repository as an example.
 
+```
+<config-dir>/
+  network.yaml     version, sites, dialers, resolvers, logging
+  checks.yaml      checks
+  actions.yaml     actions
+  secrets.yaml     credentials (never committed)
+  logs/            evidence trail, one JSON-lines file per day
+  backups/         rollback journal and backup payloads
+```
+
 ```yaml
 # config/network.yaml
 version: 1
 
 sites:
   gateway:
-    address: 192.168.31.2
+    address: 192.0.2.1
     ports:
       dns: 53
       api: 9090
@@ -98,7 +112,7 @@ sites:
 
 dialers:
   seoul:
-    address: 10.10.11.187
+    address: 198.51.100.7
     port: 11080
     egress_country: KR
 ```
@@ -107,8 +121,69 @@ Rules:
 
 - Every address is a **named site or dialer**, never a literal in code.
 - Secrets live in `secrets.yaml`, which is `.gitignore`d; `secrets.example.yaml`
-  ships the shape.
+  ships the shape. A check or action refers to one as `${secret:key}`.
 - A configuration declares `version:` and is migrated, not silently reinterpreted.
+- Each file owns its own sections, so editing one check never rewrites the
+  whole directory.
+
+The full reference is in [`docs/configuration.md`](docs/configuration.md); the
+design is in [`docs/architecture.md`](docs/architecture.md).
+
+---
+
+## Discovery
+
+`daedalia discover` reads the local machine and turns what it finds into
+*proposals*. It never writes anything without a human saying yes.
+
+It looks for the local interfaces and their addresses, the default gateway and
+the services that answer on it, the machine's DNS servers, and the local ports
+that look like named services. Each proposal carries where the value came from
+and how confident the tool is:
+
+```
+KEY                            VALUE           CONFIDENCE  SOURCE
+-----------------------------  --------------  ----------  --------------------------------
+resolvers.resolver.address     '192.0.2.53'    medium      system DNS configuration
+sites.gateway.address          '192.0.2.1'     high        default route via eth0
+sites.gateway.ports.dns        53              high        TCP probe 192.0.2.1:53
+sites.thishost.address         '192.0.2.10'    high        local interface eth0
+```
+
+| Flag | What it does |
+|---|---|
+| `--dry-run` | Print the proposals and write nothing. |
+| `--interactive` | Ask about each proposal: `y` accepts, `n` rejects, `a` accepts the rest, `r` rejects the rest, `q` stops. |
+| `--yes` | Accept every proposal. |
+
+Without `--yes` or `--interactive`, discovery writes nothing at all. Running it
+twice reports `wrote 0 value(s)`: discovery is idempotent.
+
+---
+
+## Rollback
+
+Every mutation records a rollback entry *before* it changes anything, so the
+change can be walked back later.
+
+```bash
+# What can be undone?
+daedalia rollback --list
+
+# Undo the most recent change
+daedalia rollback --last 1 --yes
+
+# Undo one specific change
+daedalia rollback --id 20260101T120000-a1b2c3 --yes
+```
+
+`rollback` is itself a mutation, so it refuses without `--yes` exactly as
+`run` does. It refuses to restore from a backup that no longer exists, rather
+than silently destroying the current content.
+
+An action must be reversible to be allowed to run. A `command` action declares
+either `undo_argv` (the inverse command) or `backup_file` (a file to copy
+aside and restore); a `copy` action is reversible by construction.
 
 ---
 
@@ -119,10 +194,24 @@ Rules:
 | `daedalia init` | Create a configuration skeleton, interactively. |
 | `daedalia discover` | Probe the environment and propose configuration values. |
 | `daedalia status` | Report current known state. Read-only. |
-| `daedalia check <name>` | Run a named check. |
+| `daedalia check <name>` | Run a named check. Read-only. |
 | `daedalia run <name>` | Run a named action. Requires an explicit `--yes`. |
 | `daedalia log` | Show the evidence trail. |
+| `daedalia rollback` | Undo a recorded mutation. Requires an explicit `--yes`. |
 | `daedalia doctor` | Verify the installation and configuration. |
+
+### The evidence trail
+
+```bash
+daedalia log --last 20          # the tail of the trail
+daedalia log --since 2h         # only the last two hours
+daedalia log --summary          # counts by command and by status
+daedalia log --json             # machine-readable records
+daedalia log --correlation <id> # every record of one logical operation
+```
+
+Every record carries a correlation id, so the records of a single operation
+can be pulled out together.
 
 ---
 
@@ -130,8 +219,11 @@ Rules:
 
 - `check` and `status` are always read-only.
 - `run` refuses to execute without `--yes`.
-- Every mutation records a rollback entry before it executes.
-- `discover` never writes without confirmation; `--dry-run` prints the proposal only.
+- Every mutation records a rollback entry before it executes, and a mutation
+  that cannot be undone is refused rather than performed.
+- `rollback` refuses without `--yes`.
+- `discover` never writes without confirmation; `--dry-run` prints the proposal
+  only.
 - No command writes outside the configuration directory and the log directory
   unless a config entry explicitly grants it.
 
@@ -143,6 +235,7 @@ Rules:
 pip install -e ".[dev]"
 pytest
 ruff check .
+ruff format --check .
 mypy src
 ```
 

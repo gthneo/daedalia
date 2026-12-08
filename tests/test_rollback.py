@@ -6,8 +6,8 @@ from pathlib import Path
 
 from daedalia import rollback
 from daedalia.actions import run_action
+from daedalia.cli import _run_rollback as run_rollback
 from daedalia.config import load
-from daedalia.rollback_cli import run_rollback
 
 
 def _prepare(cfg, target: Path, content: str = "original\n") -> Path:

@@ -31,7 +31,6 @@ src/daedalia/
   checks.py       read-only questions about the environment
   actions.py      mutations, each one recorded before it happens
   rollback.py     the rollback journal and the restore machinery
-  rollback_cli.py the `rollback` command
   doctor.py       installation and configuration self-check
   evidence.py     the JSON-lines evidence trail
 ```
