@@ -85,8 +85,7 @@ def run_init(cfg: Config, interactive: bool = True) -> int:
             path.write_text(template, encoding="utf-8", newline="\n")
             print(f"wrote {path}")
 
-    append(cfg, Record(command="init", action="write", status="ok",
-                       detail={"root": str(cfg.root)}))
+    append(cfg, Record(command="init", action="write", status="ok", detail={"root": str(cfg.root)}))
     return 0
 
 
@@ -132,4 +131,10 @@ def _prompt(text: str, default: str) -> str:
     return answer or default
 
 
-__all__ = ["ACTIONS_TEMPLATE", "CHECKS_TEMPLATE", "NETWORK_TEMPLATE", "SECRETS_TEMPLATE", "run_init"]
+__all__ = [
+    "ACTIONS_TEMPLATE",
+    "CHECKS_TEMPLATE",
+    "NETWORK_TEMPLATE",
+    "SECRETS_TEMPLATE",
+    "run_init",
+]

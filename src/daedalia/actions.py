@@ -14,7 +14,6 @@ the tool cannot keep.
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -39,8 +38,16 @@ def run_action(cfg: Config, name: str, confirmed: bool = False) -> int:
         print(f"unknown action: {name}")
         available = ", ".join(sorted(cfg.actions())) or "none"
         print(f"  known actions: {available}")
-        append(cfg, Record(command="run", target=name, action="none", status="refused",
-                           detail={"reason": "unknown action"}))
+        append(
+            cfg,
+            Record(
+                command="run",
+                target=name,
+                action="none",
+                status="refused",
+                detail={"reason": "unknown action"},
+            ),
+        )
         return 2
 
     kind = str(spec.get("type", "command"))
@@ -49,8 +56,16 @@ def run_action(cfg: Config, name: str, confirmed: bool = False) -> int:
     if kind not in KNOWN_TYPES:
         print(f"unknown action type: {kind}")
         print(f"  known types: {', '.join(KNOWN_TYPES)}")
-        append(cfg, Record(command="run", target=name, action="none", status="refused",
-                           detail={"reason": "unknown action type", "type": kind}))
+        append(
+            cfg,
+            Record(
+                command="run",
+                target=name,
+                action="none",
+                status="refused",
+                detail={"reason": "unknown action type", "type": kind},
+            ),
+        )
         return 2
 
     if not confirmed:
@@ -73,8 +88,16 @@ def run_action(cfg: Config, name: str, confirmed: bool = False) -> int:
         resolved = resolve_refs(cfg, spec)
     except SecretError as exc:
         print(f"cannot run '{name}': {exc}")
-        append(cfg, Record(command="run", target=name, action="none", status="fail",
-                           detail={"summary": summary, "message": str(exc)}))
+        append(
+            cfg,
+            Record(
+                command="run",
+                target=name,
+                action="none",
+                status="fail",
+                detail={"summary": summary, "message": str(exc)},
+            ),
+        )
         return 2
 
     entry = rollback.RollbackEntry(
@@ -114,7 +137,9 @@ def run_action(cfg: Config, name: str, confirmed: bool = False) -> int:
     return 0 if ok else 1
 
 
-def _exec_command(cfg: Config, spec: dict[str, Any], entry: rollback.RollbackEntry) -> tuple[bool, str]:
+def _exec_command(
+    cfg: Config, spec: dict[str, Any], entry: rollback.RollbackEntry
+) -> tuple[bool, str]:
     argv = spec.get("argv")
     if not isinstance(argv, list) or not argv:
         return False, "missing argv"
@@ -170,7 +195,9 @@ def _exec_command(cfg: Config, spec: dict[str, Any], entry: rollback.RollbackEnt
     return True, f"exit 0: {tail}"
 
 
-def _exec_copy(cfg: Config, spec: dict[str, Any], entry: rollback.RollbackEntry) -> tuple[bool, str]:
+def _exec_copy(
+    cfg: Config, spec: dict[str, Any], entry: rollback.RollbackEntry
+) -> tuple[bool, str]:
     src = spec.get("src")
     dst = spec.get("dst")
     if not src or not dst:

@@ -144,9 +144,7 @@ def _collect_interfaces(cfg: Config, result: DiscoveryResult) -> None:
     for item in found:
         if item.name == primary.name:
             continue
-        result.notes.append(
-            f"interface {item.name} has address {item.address} (not proposed)"
-        )
+        result.notes.append(f"interface {item.name} has address {item.address} (not proposed)")
 
 
 def _collect_gateway(cfg: Config, result: DiscoveryResult) -> None:
@@ -215,9 +213,7 @@ def _collect_listening(cfg: Config, result: DiscoveryResult) -> None:
             continue
         seen.add(listener.port)
         if netinfo.is_dynamic_port(listener.port):
-            result.notes.append(
-                f"port {listener.port} is in a dynamic range; not proposed"
-            )
+            result.notes.append(f"port {listener.port} is in a dynamic range; not proposed")
             continue
         service = netinfo.service_name(listener.port)
         if not service:
@@ -274,7 +270,9 @@ def discover(cfg: Config) -> DiscoveryResult:
     _collect_resolvers(cfg, result)
     _collect_listening(cfg, result)
     _collect_configured_sites(cfg, result)
-    result.proposals.sort(key=lambda item: (item.path[0], item.path[1:], -_confidence_rank(item.confidence)))
+    result.proposals.sort(
+        key=lambda item: (item.path[0], item.path[1:], -_confidence_rank(item.confidence))
+    )
     return result
 
 
@@ -298,10 +296,7 @@ def render_table(proposals: Iterable[Proposal]) -> list[str]:
         )
         for item in items
     ]
-    widths = [
-        max(len(headers[index]), max(len(row[index]) for row in rows))
-        for index in range(4)
-    ]
+    widths = [max(len(headers[index]), max(len(row[index]) for row in rows)) for index in range(4)]
     lines = ["  ".join(headers[i].ljust(widths[i]) for i in range(4)).rstrip()]
     lines.append("  ".join("-" * widths[i] for i in range(4)))
     for row in rows:
@@ -337,8 +332,9 @@ def confirm(proposals: list[Proposal]) -> list[Proposal]:
             accepted.append(item)
             continue
         if item.unchanged:
-            print(f"  [{index + 1}/{len(proposals)}] {item.dotted} = {item.value!r} "
-                  f"(unchanged, kept)")
+            print(
+                f"  [{index + 1}/{len(proposals)}] {item.dotted} = {item.value!r} (unchanged, kept)"
+            )
             accepted.append(item)
             continue
         answer = _read_answer(
@@ -405,9 +401,7 @@ def _write(cfg: Config, accepted: list[Proposal]) -> tuple[Path | None, int]:
     # The version belongs to network.yaml even when no proposal touches it,
     # so the network file is always written with the sections that own it.
     network_sections = {
-        key: value
-        for key, value in cfg.data.items()
-        if cfg.section_file(key) == "network.yaml"
+        key: value for key, value in cfg.data.items() if cfg.section_file(key) == "network.yaml"
     }
     for section, payload in sections.items():
         if cfg.section_file(section) != "network.yaml":
@@ -452,8 +446,7 @@ def run_discover(
     proposals = result.proposals
     if not proposals:
         print("nothing discovered")
-        append(cfg, Record(command="discover", action="read", status="ok",
-                           detail={"proposed": 0}))
+        append(cfg, Record(command="discover", action="read", status="ok", detail={"proposed": 0}))
         return 0
 
     print(f"discovered {len(proposals)} value(s):")
@@ -464,31 +457,61 @@ def run_discover(
 
     if dry_run:
         print("\ndry run: nothing written")
-        append(cfg, Record(command="discover", action="read", status="ok",
-                           detail={"proposed": len(proposals), "written": 0}))
+        append(
+            cfg,
+            Record(
+                command="discover",
+                action="read",
+                status="ok",
+                detail={"proposed": len(proposals), "written": 0},
+            ),
+        )
         return 0
 
     if not interactive and not confirmed:
-        print("\nnothing written: pass --yes to accept every proposal, "
-              "or --interactive to choose one by one")
-        append(cfg, Record(command="discover", action="read", status="refused",
-                           detail={"proposed": len(proposals), "written": 0}))
+        print(
+            "\nnothing written: pass --yes to accept every proposal, "
+            "or --interactive to choose one by one"
+        )
+        append(
+            cfg,
+            Record(
+                command="discover",
+                action="read",
+                status="refused",
+                detail={"proposed": len(proposals), "written": 0},
+            ),
+        )
         return 3
 
     accepted = confirm(proposals) if interactive and not confirmed else list(proposals)
 
     if not accepted:
         print("\nnothing written")
-        append(cfg, Record(command="discover", action="read", status="skipped",
-                           detail={"proposed": len(proposals), "written": 0}))
+        append(
+            cfg,
+            Record(
+                command="discover",
+                action="read",
+                status="skipped",
+                detail={"proposed": len(proposals), "written": 0},
+            ),
+        )
         return 0
 
     _merge(cfg, accepted)
     cfg.ensure_version()
     target, changed = _write(cfg, accepted)
     print(f"\nwrote {changed} value(s)" + (f" to {target}" if target else ""))
-    append(cfg, Record(command="discover", action="write", status="ok",
-                       detail={"proposed": len(proposals), "written": changed}))
+    append(
+        cfg,
+        Record(
+            command="discover",
+            action="write",
+            status="ok",
+            detail={"proposed": len(proposals), "written": changed},
+        ),
+    )
     return 0
 
 

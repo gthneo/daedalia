@@ -98,8 +98,10 @@ def _check_tls(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
         return False, "missing host"
     context = ssl.create_default_context()
     try:
-        with socket.create_connection((host, port), timeout=float(spec.get("timeout", 8.0))) as sock, \
-                context.wrap_socket(sock, server_hostname=server_hostname) as tls:
+        with (
+            socket.create_connection((host, port), timeout=float(spec.get("timeout", 8.0))) as sock,
+            context.wrap_socket(sock, server_hostname=server_hostname) as tls,
+        ):
             cert = tls.getpeercert() or {}
             issuer = ""
             for part in cert.get("issuer", ()) or ():
@@ -215,8 +217,14 @@ def run_check(cfg: Config, name: str) -> int:
         print(f"  [FAIL] {name}: {exc}")
         append(
             cfg,
-            Record(command="check", target=name, action="read", status="fail",
-                   detail={"type": kind, "message": str(exc)}, correlation_id=correlation),
+            Record(
+                command="check",
+                target=name,
+                action="read",
+                status="fail",
+                detail={"type": kind, "message": str(exc)},
+                correlation_id=correlation,
+            ),
         )
         return 2
 

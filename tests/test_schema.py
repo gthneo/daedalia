@@ -13,7 +13,10 @@ def _write(tmp_path: Path, name: str, text: str) -> None:
 
 
 def test_valid_configuration_has_no_errors(tmp_path: Path) -> None:
-    _write(tmp_path, "network.yaml", """
+    _write(
+        tmp_path,
+        "network.yaml",
+        """
 version: 1
 sites:
   gateway:
@@ -25,20 +28,29 @@ dialers:
   seoul:
     address: 198.51.100.7
     port: 11080
-""")
-    _write(tmp_path, "checks.yaml", """
+""",
+    )
+    _write(
+        tmp_path,
+        "checks.yaml",
+        """
 checks:
   gateway-api:
     type: http
     url: "http://192.0.2.1:9090/version"
-""")
-    _write(tmp_path, "actions.yaml", """
+""",
+    )
+    _write(
+        tmp_path,
+        "actions.yaml",
+        """
 actions:
   publish:
     type: copy
     src: /tmp/a
     dst: /tmp/b
-""")
+""",
+    )
     cfg = load(tmp_path)
     result = validate(cfg)
     assert result.errors == []
@@ -55,12 +67,16 @@ def test_missing_version_is_an_error(tmp_path: Path) -> None:
 
 
 def test_site_without_address_is_a_warning(tmp_path: Path) -> None:
-    _write(tmp_path, "network.yaml", """
+    _write(
+        tmp_path,
+        "network.yaml",
+        """
 version: 1
 sites:
   gateway:
     role: gateway
-""")
+""",
+    )
     cfg = load(tmp_path)
     result = validate(cfg)
     warnings = [f for f in result.findings if f.severity == WARNING]
@@ -69,14 +85,18 @@ sites:
 
 
 def test_bad_port_is_named(tmp_path: Path) -> None:
-    _write(tmp_path, "network.yaml", """
+    _write(
+        tmp_path,
+        "network.yaml",
+        """
 version: 1
 sites:
   gateway:
     address: 192.0.2.1
     ports:
       dns: "fifty three"
-""")
+""",
+    )
     cfg = load(tmp_path)
     result = validate(cfg)
     finding = next(f for f in result.findings if f.path == "sites.gateway.ports.dns")
@@ -87,19 +107,27 @@ sites:
 
 
 def test_check_referencing_unknown_site_is_reported(tmp_path: Path) -> None:
-    _write(tmp_path, "network.yaml", """
+    _write(
+        tmp_path,
+        "network.yaml",
+        """
 version: 1
 sites:
   gateway:
     address: 192.0.2.1
-""")
-    _write(tmp_path, "checks.yaml", """
+""",
+    )
+    _write(
+        tmp_path,
+        "checks.yaml",
+        """
 checks:
   gateway-api:
     type: http
     url: "http://192.0.2.1:9090/version"
     site: nas
-""")
+""",
+    )
     cfg = load(tmp_path)
     result = validate(cfg)
     finding = next(f for f in result.findings if f.path == "checks.gateway-api.site")
@@ -109,11 +137,15 @@ checks:
 
 
 def test_unknown_check_type_is_reported(tmp_path: Path) -> None:
-    _write(tmp_path, "checks.yaml", """
+    _write(
+        tmp_path,
+        "checks.yaml",
+        """
 checks:
   weird:
     type: quantum
-""")
+""",
+    )
     cfg = load(tmp_path)
     result = validate(cfg)
     finding = next(f for f in result.findings if f.path == "checks.weird.type")
@@ -121,12 +153,16 @@ checks:
 
 
 def test_missing_required_check_key_is_reported(tmp_path: Path) -> None:
-    _write(tmp_path, "checks.yaml", """
+    _write(
+        tmp_path,
+        "checks.yaml",
+        """
 checks:
   tcpish:
     type: tcp
     address: 192.0.2.1
-""")
+""",
+    )
     cfg = load(tmp_path)
     result = validate(cfg)
     finding = next(f for f in result.findings if f.path == "checks.tcpish.port")
@@ -134,13 +170,17 @@ checks:
 
 
 def test_secret_shaped_value_outside_secrets_is_flagged(tmp_path: Path) -> None:
-    _write(tmp_path, "network.yaml", """
+    _write(
+        tmp_path,
+        "network.yaml",
+        """
 version: 1
 sites:
   gateway:
     address: 192.0.2.1
     api_token: "hunter2"
-""")
+""",
+    )
     cfg = load(tmp_path)
     result = validate(cfg)
     flagged = [f for f in result.findings if f.hint == "this value looks like a credential"]
@@ -149,13 +189,17 @@ sites:
 
 
 def test_secret_reference_is_not_flagged_as_a_leak(tmp_path: Path) -> None:
-    _write(tmp_path, "network.yaml", """
+    _write(
+        tmp_path,
+        "network.yaml",
+        """
 version: 1
 sites:
   gateway:
     address: 192.0.2.1
     api_token: "${secret:api_token}"
-""")
+""",
+    )
     _write(tmp_path, "secrets.yaml", "api_token: hunter2\n")
     cfg = load(tmp_path)
     result = validate(cfg)
@@ -164,13 +208,17 @@ sites:
 
 
 def test_missing_secret_reference_is_reported(tmp_path: Path) -> None:
-    _write(tmp_path, "checks.yaml", """
+    _write(
+        tmp_path,
+        "checks.yaml",
+        """
 checks:
   gw:
     type: dns
     name: api.example.com
     server: "${secret:resolver}"
-""")
+""",
+    )
     cfg = load(tmp_path)
     result = validate(cfg)
     finding = next(f for f in result.findings if f.path == "checks.gw.server")

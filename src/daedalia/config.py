@@ -169,9 +169,7 @@ class Config:
     def save_network(self, extra: dict[str, Any] | None = None) -> Path:
         """Write the network-owned portion of the configuration."""
         payload: dict[str, Any] = {
-            key: value
-            for key, value in self.data.items()
-            if self.section_file(key) == DEFAULT_FILE
+            key: value for key, value in self.data.items() if self.section_file(key) == DEFAULT_FILE
         }
         if extra:
             payload.update(extra)
@@ -315,9 +313,7 @@ def _resolve_one(cfg: Config, value: str, match: re.Match[str]) -> Any:
         key = secret_match.group(1)
         resolved = cfg.secret(*key.split("."))
         if resolved is None:
-            raise SecretError(
-                f"secret '{key}' is referenced but not defined in {SECRET_FILE}"
-            )
+            raise SecretError(f"secret '{key}' is referenced but not defined in {SECRET_FILE}")
         return resolved
     env_match = ENV_REF.match(value)
     if env_match:

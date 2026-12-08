@@ -120,8 +120,9 @@ def parse_since(text: str) -> timedelta:
     return timedelta(seconds=amount * units[unit])
 
 
-def filter_since(records: list[dict[str, Any]], since: timedelta | None,
-                 now: datetime | None = None) -> list[dict[str, Any]]:
+def filter_since(
+    records: list[dict[str, Any]], since: timedelta | None, now: datetime | None = None
+) -> list[dict[str, Any]]:
     """Return the records newer than ``now - since``."""
     if since is None:
         return list(records)
@@ -145,11 +146,7 @@ def filter_since(records: list[dict[str, Any]], since: timedelta | None,
 
 def filter_correlation(records: list[dict[str, Any]], correlation_id: str) -> list[dict[str, Any]]:
     """Return the records that share one correlation id."""
-    return [
-        record
-        for record in records
-        if str(record.get("correlation_id", "")) == correlation_id
-    ]
+    return [record for record in records if str(record.get("correlation_id", "")) == correlation_id]
 
 
 def summarise(records: list[dict[str, Any]]) -> dict[str, Any]:

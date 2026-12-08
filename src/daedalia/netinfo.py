@@ -173,8 +173,12 @@ def _linux_interfaces() -> list[Interface]:
                 if request == 0x8915:
                     address = socket.inet_ntoa(raw[20:24])
                     found.append(
-                        Interface(name=name, address=address, prefix=prefix_len,
-                                  source="ioctl SIOCGIFADDR")
+                        Interface(
+                            name=name,
+                            address=address,
+                            prefix=prefix_len,
+                            source="ioctl SIOCGIFADDR",
+                        )
                     )
                 else:
                     mask = socket.inet_ntoa(raw[20:24])
@@ -376,7 +380,7 @@ def _windows_dns_servers() -> list[str]:
             "-NoProfile",
             "-Command",
             "Get-DnsClientServerAddress -AddressFamily IPv4 | "
-            'ForEach-Object { "$($_.InterfaceIndex)|$($_.ServerAddresses -join \',\')" }',
+            "ForEach-Object { \"$($_.InterfaceIndex)|$($_.ServerAddresses -join ',')\" }",
         ]
     )
     if not out:
@@ -425,9 +429,12 @@ def _parse_proc_listening(text: str, source: str) -> list[ListeningPort]:
             continue
         address = socket.inet_ntoa(packed[::-1]) if len(packed) == 4 else "::"
         found.append(
-            ListeningPort(address=address, port=port,
-                          loopback=address.startswith("127.") or address == "::",
-                          source=source)
+            ListeningPort(
+                address=address,
+                port=port,
+                loopback=address.startswith("127.") or address == "::",
+                source=source,
+            )
         )
     return found
 
@@ -465,9 +472,12 @@ def _windows_listening() -> list[ListeningPort]:
             continue
         host = host.strip("[]")
         found.append(
-            ListeningPort(address=host, port=port,
-                          loopback=host.startswith("127.") or host in ("::", "0.0.0.0", ""),
-                          source="netstat -ano -p TCP")
+            ListeningPort(
+                address=host,
+                port=port,
+                loopback=host.startswith("127.") or host in ("::", "0.0.0.0", ""),
+                source="netstat -ano -p TCP",
+            )
         )
     return found
 
@@ -492,9 +502,12 @@ def _macos_listening() -> list[ListeningPort]:
         except ValueError:
             continue
         found.append(
-            ListeningPort(address=host, port=port,
-                          loopback=host.startswith("127.") or host == "::1",
-                          source="netstat -an -p tcp")
+            ListeningPort(
+                address=host,
+                port=port,
+                loopback=host.startswith("127.") or host == "::1",
+                source="netstat -an -p tcp",
+            )
         )
     return found
 

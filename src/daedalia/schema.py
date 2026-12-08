@@ -120,13 +120,16 @@ def validate_network(cfg: Config) -> list[Finding]:
     version = cfg.get("version")
     if version is None:
         findings.append(
-            Finding(file, "version", "an integer version", "nothing",
-                    hint="run 'daedalia init' to create one")
+            Finding(
+                file,
+                "version",
+                "an integer version",
+                "nothing",
+                hint="run 'daedalia init' to create one",
+            )
         )
     elif not isinstance(version, int) or isinstance(version, bool):
-        findings.append(
-            Finding(file, "version", "an integer version", _describe(version))
-        )
+        findings.append(Finding(file, "version", "an integer version", _describe(version)))
 
     for name, spec in cfg.sites().items():
         findings.extend(_validate_site(file, name, spec))
@@ -146,24 +149,39 @@ def _validate_site(file: str, name: str, spec: Any) -> list[Finding]:
     address = spec.get("address")
     if address is None:
         findings.append(
-            Finding(file, f"{path}.address", "an address", "nothing",
-                    severity=WARNING, hint="discovery can fill this in")
+            Finding(
+                file,
+                f"{path}.address",
+                "an address",
+                "nothing",
+                severity=WARNING,
+                hint="discovery can fill this in",
+            )
         )
     elif not isinstance(address, str):
         findings.append(Finding(file, f"{path}.address", "a string address", _describe(address)))
     ports = spec.get("ports")
     if ports is not None:
         if not isinstance(ports, dict):
-            findings.append(Finding(file, f"{path}.ports", "a mapping of name to port", _describe(ports)))
+            findings.append(
+                Finding(file, f"{path}.ports", "a mapping of name to port", _describe(ports))
+            )
         else:
             for port_name, port in ports.items():
                 if not isinstance(port, int) or isinstance(port, bool):
                     findings.append(
-                        Finding(file, f"{path}.ports.{port_name}", "an integer port", _describe(port))
+                        Finding(
+                            file, f"{path}.ports.{port_name}", "an integer port", _describe(port)
+                        )
                     )
                 elif not 1 <= int(port) <= 65535:
                     findings.append(
-                        Finding(file, f"{path}.ports.{port_name}", "a port between 1 and 65535", str(port))
+                        Finding(
+                            file,
+                            f"{path}.ports.{port_name}",
+                            "a port between 1 and 65535",
+                            str(port),
+                        )
                     )
     return findings
 
@@ -229,16 +247,25 @@ def validate_checks(cfg: Config) -> list[Finding]:
         kind = spec.get("type")
         if kind is None:
             findings.append(
-                Finding(file, f"{path}.type", "one of " + ", ".join(sorted(CHECK_REQUIRED)),
-                        "nothing", hint="every check declares what it asks")
+                Finding(
+                    file,
+                    f"{path}.type",
+                    "one of " + ", ".join(sorted(CHECK_REQUIRED)),
+                    "nothing",
+                    hint="every check declares what it asks",
+                )
             )
             continue
         kind = str(kind)
         if kind not in CHECK_REQUIRED:
             findings.append(
-                Finding(file, f"{path}.type",
-                        "one of " + ", ".join(sorted(CHECK_REQUIRED)), _describe(kind),
-                        hint="unknown check type")
+                Finding(
+                    file,
+                    f"{path}.type",
+                    "one of " + ", ".join(sorted(CHECK_REQUIRED)),
+                    _describe(kind),
+                    hint="unknown check type",
+                )
             )
             continue
         for required in CHECK_REQUIRED[kind]:
@@ -267,16 +294,21 @@ def validate_actions(cfg: Config) -> list[Finding]:
         kind = spec.get("type")
         if kind is None:
             findings.append(
-                Finding(file, f"{path}.type", "one of " + ", ".join(sorted(ACTION_REQUIRED)),
-                        "nothing")
+                Finding(
+                    file, f"{path}.type", "one of " + ", ".join(sorted(ACTION_REQUIRED)), "nothing"
+                )
             )
             continue
         kind = str(kind)
         if kind not in ACTION_REQUIRED:
             findings.append(
-                Finding(file, f"{path}.type",
-                        "one of " + ", ".join(sorted(ACTION_REQUIRED)), _describe(kind),
-                        hint="unknown action type")
+                Finding(
+                    file,
+                    f"{path}.type",
+                    "one of " + ", ".join(sorted(ACTION_REQUIRED)),
+                    _describe(kind),
+                    hint="unknown action type",
+                )
             )
             continue
         for required in ACTION_REQUIRED[kind]:
@@ -287,9 +319,7 @@ def validate_actions(cfg: Config) -> list[Finding]:
         if kind == "command":
             argv = spec.get("argv")
             if isinstance(argv, list) and argv and not all(isinstance(a, str) for a in argv):
-                findings.append(
-                    Finding(file, f"{path}.argv", "a list of strings", _describe(argv))
-                )
+                findings.append(Finding(file, f"{path}.argv", "a list of strings", _describe(argv)))
         findings.extend(_validate_references(cfg, file, path, spec, known_sites, known_dialers))
     return findings
 
@@ -311,27 +341,37 @@ def _validate_references(
     site = spec.get("site")
     if site is not None and str(site) not in known_sites:
         findings.append(
-            Finding(file, f"{path}.site",
-                    f"a site that exists (known: {', '.join(sorted(known_sites)) or 'none'})",
-                    _describe(site),
-                    hint="the referenced site is not configured")
+            Finding(
+                file,
+                f"{path}.site",
+                f"a site that exists (known: {', '.join(sorted(known_sites)) or 'none'})",
+                _describe(site),
+                hint="the referenced site is not configured",
+            )
         )
     dialer = spec.get("dialer")
     if dialer is not None and str(dialer) not in known_dialers:
         findings.append(
-            Finding(file, f"{path}.dialer",
-                    f"a dialer that exists (known: {', '.join(sorted(known_dialers)) or 'none'})",
-                    _describe(dialer),
-                    hint="the referenced dialer is not configured")
+            Finding(
+                file,
+                f"{path}.dialer",
+                f"a dialer that exists (known: {', '.join(sorted(known_dialers)) or 'none'})",
+                _describe(dialer),
+                hint="the referenced dialer is not configured",
+            )
         )
     server = spec.get("server")
     if isinstance(server, str) and is_secret_ref(server):
         key = server[len("${secret:") : -1]
         if not cfg.has_secret(*key.split(".")):
             findings.append(
-                Finding(file, f"{path}.server",
-                        f"a secret defined in {SECRET_FILE} (key '{key}')", "a reference to it",
-                        hint="the referenced secret is missing")
+                Finding(
+                    file,
+                    f"{path}.server",
+                    f"a secret defined in {SECRET_FILE} (key '{key}')",
+                    "a reference to it",
+                    hint="the referenced secret is missing",
+                )
             )
     return findings
 
@@ -349,9 +389,7 @@ def validate_secrets(cfg: Config) -> list[Finding]:
         if key.startswith("#"):
             continue
         if isinstance(value, (dict, list)):
-            findings.append(
-                Finding(file, key, "a scalar secret value", _describe(value))
-            )
+            findings.append(Finding(file, key, "a scalar secret value", _describe(value)))
     return findings
 
 
@@ -394,11 +432,14 @@ def _validate_secret_leaks(cfg: Config) -> list[Finding]:
             if isinstance(value, (dict, list)):
                 continue
             findings.append(
-                Finding(filename, path,
-                        "no credential; reference ${secret:...} instead",
-                        _describe(value),
-                        severity=WARNING,
-                        hint="this value looks like a credential")
+                Finding(
+                    filename,
+                    path,
+                    "no credential; reference ${secret:...} instead",
+                    _describe(value),
+                    severity=WARNING,
+                    hint="this value looks like a credential",
+                )
             )
     return findings
 
@@ -430,8 +471,14 @@ def check_files_present(cfg: Config) -> list[Finding]:
     for name in CONFIG_FILES:
         if not (cfg.root / name).exists():
             findings.append(
-                Finding(name, name, "an existing file", "no such file",
-                        severity=WARNING, hint="run 'daedalia init' to create it")
+                Finding(
+                    name,
+                    name,
+                    "an existing file",
+                    "no such file",
+                    severity=WARNING,
+                    hint="run 'daedalia init' to create it",
+                )
             )
     return findings
 

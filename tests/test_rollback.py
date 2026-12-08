@@ -208,9 +208,7 @@ def test_rollback_re_runs_the_inverse_command(tmp_path: Path) -> None:
 
 def test_command_action_without_an_inverse_is_refused(tmp_path: Path) -> None:
     cfg = load(tmp_path)
-    cfg.data["actions"] = {
-        "danger": {"type": "command", "argv": ["python", "-c", "print('x')"]}
-    }
+    cfg.data["actions"] = {"danger": {"type": "command", "argv": ["python", "-c", "print('x')"]}}
     assert run_action(cfg, "danger", confirmed=True) == 1
     # no journal entry: nothing was changed
     assert rollback.read_entries(cfg) == []
