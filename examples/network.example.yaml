@@ -1,0 +1,66 @@
+# Daedalia example configuration.
+#
+# Copy to ~/.config/daedalia/network.yaml and edit.
+# Every environment-specific value belongs here, never in program code.
+#
+# Naming rule: give each machine or endpoint a *name* that says what it is
+# for, not what its address happens to be. The address is a property of the
+# site; the name is what your procedures talk about.
+
+version: 1
+
+logging:
+  # Where the evidence trail is written. Defaults to a sibling of the config dir.
+  # directory: /var/log/daedalia
+
+sites:
+  # A site is a machine you talk to.
+  gateway:
+    role: gateway
+    address: 192.0.2.1        # RFC 5737 documentation address. Replace me.
+    ports:
+      dns: 53
+      api: 9090
+    notes: "main gateway"
+
+  workstation:
+    role: workstation
+    address: 192.0.2.10       # Replace me.
+    ports:
+      ssh: 22
+
+dialers:
+  # A dialer is an egress endpoint: where traffic is sent on its way out.
+  seoul:
+    address: 198.51.100.7     # Replace me.
+    port: 11080
+    egress_country: KR
+    notes: "residential egress"
+
+checks:
+  # A check is a question about the environment. Always read-only.
+  gateway-api:
+    type: http
+    url: "http://gateway:9090/version"
+    description: "gateway control API answers"
+
+  gateway-dns:
+    type: dns
+    name: api.example.com
+    server: 192.0.2.1
+    description: "gateway resolves public names"
+
+  gateway-tls:
+    type: tls
+    host: api.example.com
+    port: 443
+    description: "TLS chain validates"
+
+actions:
+  # An action changes something. It refuses to run without --yes and records a
+  # rollback entry before it executes.
+  restart-dialer:
+    type: command
+    argv: ["/usr/bin/systemctl", "restart", "dialer"]
+    summary: "restart the dialer service"
+    description: "restart the egress dialer"

@@ -1,0 +1,40 @@
+# Secrets never enter the repository.
+secrets.yaml
+*.secret.yaml
+*.key
+*.pem
+*.env
+.env
+
+# Local runtime state
+*.log
+logs/
+state/
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Windows
+*.lnk

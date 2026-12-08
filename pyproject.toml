@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "daedalia"
+version = "0.1.0"
+description = "Config-driven host/network operations toolkit: data is external, discovery is supervised, runs are reproducible."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "GthBenedict" }]
+keywords = ["network", "operations", "automation", "configuration", "diagnostics"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Networking :: Monitoring",
+]
+
+# Deliberately minimal. Standard library + PyYAML only.
+# The toolkit must run on a locked-down host where pip install may not be possible.
+dependencies = ["PyYAML>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0", "ruff>=0.5", "mypy>=1.8"]
+publish = ["build", "twine"]
+
+[project.scripts]
+daedalia = "daedalia.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/gthneo/daedalia"
+Repository = "https://github.com/gthneo/daedalia"
+Issues = "https://github.com/gthneo/daedalia/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/daedalia"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_unused_configs = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

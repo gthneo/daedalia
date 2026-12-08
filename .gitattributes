@@ -1,0 +1,17 @@
+# Normalise line endings. This project is developed on Windows but is a
+# portable Python project; the repository must not change when a file is
+# checked out on another platform.
+* text=auto eol=lf
+
+*.py    text diff=python
+*.md    text
+*.yaml  text
+*.yml   text
+*.toml  text
+*.cfg   text
+*.txt   text
+
+*.png   binary
+*.jpg   binary
+*.gz    binary
+*.whl   binary
