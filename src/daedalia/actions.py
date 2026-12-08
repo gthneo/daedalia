@@ -89,7 +89,6 @@ def run_action(cfg: Config, name: str, confirmed: bool = False) -> int:
         ok, message = _exec_copy(cfg, resolved, entry)
     else:
         ok, message = _exec_command(cfg, resolved, entry)
-
     append(
         cfg,
         Record(
@@ -121,14 +120,26 @@ def _exec_command(cfg: Config, spec: dict[str, Any], entry: rollback.RollbackEnt
         return False, "missing argv"
     timeout = float(spec.get("timeout", 60.0))
 
-    # A command action may declare a file to protect. The backup is taken
-    # before the command runs, and the journal entry is written before the
-    # command runs, so a crash mid-command still leaves a usable entry.
     watch = spec.get("backup_file")
     undo_argv = spec.get("undo_argv")
-    if isinstance(undo_argv, list) and undo_argv:
+    undo_list = [str(a) for a in undo_argv] if isinstance(undo_argv, list) else []
+    has_undo = bool(undo_list)
+
+    # A command action must be reversible. Without either an inverse command
+    # or a file to restore, the change cannot be walked back, so the action is
+    # refused rather than performed.
+    if not watch and not has_undo:
+        return False, (
+            "not reversible: declare 'undo_argv' (the inverse command) or "
+            "'backup_file' (a file to restore) so the change can be rolled back"
+        )
+
+    # The backup is taken before the command runs, and the journal entry is
+    # written before the command runs, so a crash mid-command still leaves a
+    # usable entry.
+    if has_undo:
         entry.undo_kind = "command"
-        entry.undo_argv = [str(a) for a in undo_argv]
+        entry.undo_argv = undo_list
     elif watch:
         target = Path(str(watch))
         entry.target = str(target)

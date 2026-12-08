@@ -177,6 +177,15 @@ class Config:
             payload.update(extra)
         return save(self, DEFAULT_FILE, payload)
 
+    def ensure_version(self) -> None:
+        """Make sure the configuration declares a version.
+
+        A configuration without a version cannot be migrated, so discovery
+        fills it in rather than leaving a file that cannot be reasoned about.
+        """
+        if "version" not in self.data:
+            self.data = {"version": CURRENT_VERSION, **self.data}
+
 
 def _read_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
@@ -254,29 +263,66 @@ def resolve_refs(cfg: Config, node: Any) -> Any:
     """Replace ``${secret:key}`` and ``${env:NAME}`` references in ``node``.
 
     Works on nested dicts and lists so a check can carry a whole header map
-    with one secret inside it. A reference that cannot be resolved is an
-    error, not an empty string: silently substituting a blank credential would
-    turn a configuration error into a mysterious runtime failure.
+    with one secret inside it. A reference may stand alone or sit inside a
+    larger string (``"Bearer ${secret:api_key}"``).
+
+    A reference that cannot be resolved is an error, not an empty string:
+    silently substituting a blank credential would turn a configuration error
+    into a mysterious runtime failure.
     """
     if isinstance(node, str):
-        match = SECRET_REF.match(node)
-        if match:
-            key = match.group(1)
-            value = cfg.secret(*key.split("."))
-            if value is None:
-                raise SecretError(
-                    f"secret '{key}' is referenced but not defined in {SECRET_FILE}"
-                )
-            return value
-        match = ENV_REF.match(node)
-        if match:
-            name = match.group(1)
-            if name not in os.environ:
-                raise SecretError(f"environment variable '{name}' is referenced but not set")
-            return os.environ[name]
-        return node
+        return _resolve_string(cfg, node)
     if isinstance(node, dict):
         return {key: resolve_refs(cfg, value) for key, value in node.items()}
     if isinstance(node, list):
         return [resolve_refs(cfg, value) for value in node]
     return node
+
+
+def _resolve_string(cfg: Config, value: str) -> Any:
+    """Resolve every reference inside one string."""
+    whole = SECRET_REF.match(value) or ENV_REF.match(value)
+    if whole:
+        return _resolve_one(cfg, value, whole)
+    if "${" not in value:
+        return value
+    # Embedded reference: rebuild the string around the resolved values.
+    out: list[str] = []
+    rest = value
+    while "${" in rest:
+        head, _, tail = rest.partition("${")
+        out.append(head)
+        body, _, rest = tail.partition("}")
+        if not body:
+            # Unterminated reference; leave it alone rather than guess.
+            out.append("${" + body)
+            break
+        candidate = "${" + body + "}"
+        match = SECRET_REF.match(candidate) or ENV_REF.match(candidate)
+        if match is None:
+            # Not a reference form we know; keep it verbatim.
+            out.append(candidate)
+            continue
+        out.append(str(_resolve_one(cfg, candidate, match)))
+    out.append(rest)
+    return "".join(out)
+
+
+def _resolve_one(cfg: Config, value: str, match: re.Match[str]) -> Any:
+    """Resolve a single whole-string reference."""
+    secret_match = SECRET_REF.match(value)
+    if secret_match:
+        key = secret_match.group(1)
+        resolved = cfg.secret(*key.split("."))
+        if resolved is None:
+            raise SecretError(
+                f"secret '{key}' is referenced but not defined in {SECRET_FILE}"
+            )
+        return resolved
+    env_match = ENV_REF.match(value)
+    if env_match:
+        name = env_match.group(1)
+        if name not in os.environ:
+            raise SecretError(f"environment variable '{name}' is referenced but not set")
+        return os.environ[name]
+    return value

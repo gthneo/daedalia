@@ -26,13 +26,28 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_global(parser: argparse.ArgumentParser) -> None:
+    """Add the top-level ``--config-dir``.
+
+    It is stored under a different name from the subcommand's own option so
+    that ``daedalia --config-dir X discover --config-dir Y`` can be told
+    apart: the subcommand value wins, the global one is the fallback.
+    """
+    parser.add_argument(
+        "--config-dir",
+        dest="global_config_dir",
+        default=None,
+        help="configuration directory (default: $DAEDALIA_CONFIG_DIR)",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="daedalia",
         description="Config-driven host and network operations toolkit.",
     )
     parser.add_argument("--version", action="version", version=f"daedalia {__version__}")
-    _add_common(parser)
+    _add_global(parser)
     sub = parser.add_subparsers(dest="command")
 
     p_init = sub.add_parser("init", help="create a configuration skeleton interactively")
@@ -98,7 +113,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _resolve_config(args: argparse.Namespace) -> Config:
-    return load(args.config_dir or default_config_dir())
+    """Load the configuration the arguments point at.
+
+    ``--config-dir`` may be given before or after the subcommand. argparse
+    gives the subcommand's own value the last word, so an explicit
+    subcommand value wins and the top-level one is the fallback.
+    """
+    chosen = getattr(args, "config_dir", None) or getattr(args, "global_config_dir", None)
+    return load(chosen or default_config_dir())
 
 
 def _cmd_init(args: argparse.Namespace) -> int:

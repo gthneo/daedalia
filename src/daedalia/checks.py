@@ -148,15 +148,21 @@ def _resolve_via(name: str, server: str, timeout: float) -> list[str]:
     answers: list[str] = []
     if len(data) < 12:
         return answers
-    count = struct.unpack(">HHHHHH", data[:12])[3]
+    counts = struct.unpack(">HHHHHH", data[:12])
+    question_count, answer_count = counts[2], counts[3]
     offset = 12
-    for _ in range(count):
+
+    # Skip the question section: name, type, class.
+    for _ in range(question_count):
+        offset = _skip_name(data, offset)
+        offset += 4
+    if offset > len(data):
+        return answers
+
+    for _ in range(answer_count):
         if offset >= len(data):
             break
-        # Skip the question name.
-        while offset < len(data) and data[offset] != 0:
-            offset += data[offset] + 1
-        offset += 5  # null terminator plus QTYPE and QCLASS
+        offset = _skip_name(data, offset)
         if offset + 10 > len(data):
             break
         rtype, _rclass, _ttl, rdlength = struct.unpack(">HHIH", data[offset : offset + 10])
@@ -166,6 +172,24 @@ def _resolve_via(name: str, server: str, timeout: float) -> list[str]:
         if rtype == 1 and rdlength == 4:
             answers.append(socket.inet_ntoa(rdata))
     return answers
+
+
+def _skip_name(data: bytes, offset: int) -> int:
+    """Return the offset just past the name at ``offset``.
+
+    A name is a sequence of length-prefixed labels. A compression pointer
+    (the high two bits set) stands in for a whole name and is two bytes
+    long; it is skipped rather than followed, which is enough here because
+    only the record *after* the name is of interest.
+    """
+    while offset < len(data):
+        length = data[offset]
+        if length & 0xC0 == 0xC0:
+            return offset + 2
+        if length == 0:
+            return offset + 1
+        offset += length + 1
+    return offset
 
 
 def run_check(cfg: Config, name: str) -> int:

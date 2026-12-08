@@ -145,6 +145,7 @@ def backup_file(cfg: Config, entry: RollbackEntry, target: Path) -> Path | None:
 def restore(cfg: Config, entry: RollbackEntry) -> tuple[bool, str]:
     """Undo one recorded mutation.
 
+    * A mutation with an inverse command re-runs that command.
     * A mutation that created a file removes the file again.
     * A mutation that changed a file restores the backup copy.
 
@@ -153,11 +154,11 @@ def restore(cfg: Config, entry: RollbackEntry) -> tuple[bool, str]:
     """
     if entry.rolled_back:
         return False, f"entry {entry.id} was already rolled back"
+    if entry.undo_kind == "command":
+        return _run_undo(entry)
     target = Path(entry.target) if entry.target else None
     if target is None:
         return False, f"entry {entry.id} names no target file"
-    if entry.undo_kind == "command":
-        return _run_undo(entry)
     if entry.created:
         if not target.exists():
             return True, f"{target} already absent"
@@ -201,34 +202,43 @@ def _run_undo(entry: RollbackEntry) -> tuple[bool, str]:
 
 
 def mark_rolled_back(cfg: Config, entry: RollbackEntry) -> None:
-    """Mark an entry as rolled back, in place, in the journal."""
+    """Mark an entry as rolled back, in place, and in the journal."""
     entry.rolled_back = True
     entry.rolled_back_at = datetime.now(timezone.utc).isoformat()
-    _rewrite_journal(cfg)
+    _rewrite_journal(cfg, entry)
 
 
-def _rewrite_journal(cfg: Config) -> None:
-    """Rewrite the journal files so the entry carries its new state."""
+def _rewrite_journal(cfg: Config, updated: RollbackEntry) -> None:
+    """Write the journal back, carrying the new state of one entry.
+
+    The journal is re-read from disk because the in-memory objects this
+    process holds are the ones that just changed; the entry with the
+    matching id is replaced by its current state and the file is written
+    back. Everything else in the file is preserved.
+    """
     directory = journal_dir(cfg)
     if not directory.exists():
         return
-    by_file: dict[Path, list[RollbackEntry]] = {}
     for path in sorted(directory.glob("*.jsonl")):
         try:
             with path.open("r", encoding="utf-8") as handle:
-                for line in handle:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        payload = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(payload, dict):
-                        by_file.setdefault(path, []).append(RollbackEntry.from_dict(payload))
+                lines = [line for line in handle.read().splitlines() if line.strip()]
         except OSError:
             continue
-    for path, entries in by_file.items():
+        entries: list[RollbackEntry] = []
+        for line in lines:
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(payload, dict):
+                continue
+            found = RollbackEntry.from_dict(payload)
+            if found.id == updated.id:
+                found = updated
+            entries.append(found)
+        if not entries:
+            continue
         text = "".join(entry.to_json() + "\n" for entry in entries)
         try:
             path.write_text(text, encoding="utf-8", newline="\n")

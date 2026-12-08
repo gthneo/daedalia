@@ -80,34 +80,58 @@ class ListeningPort:
 
 
 def _run(argv: list[str], timeout: float = 8.0) -> str | None:
-    """Run a read-only command and return its stdout, or None on failure."""
+    """Run a read-only command and return its stdout, or None on failure.
+
+    The child's stdout is decoded as UTF-8 when it looks like UTF-8 and as
+    the console code page otherwise. A Windows console running code page 936
+    turns a non-ASCII interface name into mojibake; the fallback keeps the
+    output usable rather than dropping the record.
+    """
     try:
         proc = subprocess.run(
             argv,
             capture_output=True,
-            text=True,
             timeout=timeout,
             check=False,
-            encoding="utf-8",
-            errors="replace",
         )
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
         return None
-    out = (proc.stdout or "").strip()
-    return out or None
+    return _decode(proc.stdout)
+
+
+def _decode(raw: bytes) -> str | None:
+    """Decode child output, preferring UTF-8 over the console code page."""
+    if not raw:
+        return None
+    for encoding in ("utf-8", "gbk", "cp1252"):
+        try:
+            text = raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        # Windows tools emit CRLF; normalise it so a line is a line.
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        return text.strip() or None
+    text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return text.strip() or None
 
 
 # -- interfaces -----------------------------------------------------------
 def _windows_interfaces() -> list[Interface]:
+    """Read IPv4 addresses from ``Get-NetIPAddress``.
+
+    The interface *index* is read as well as the alias: the alias may be
+    non-ASCII and therefore garbled by a non-UTF-8 console, while the index
+    is always a number. The index is used to match the default route.
+    """
     out = _run(
         [
             "powershell",
             "-NoProfile",
             "-Command",
             "Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object { "
-            '"$($_.InterfaceAlias)|$($_.IPAddress)|$($_.PrefixLength)"',
+            '"$($_.InterfaceIndex)|$($_.IPAddress)|$($_.PrefixLength)" }',
         ]
     )
     if not out:
@@ -280,6 +304,11 @@ def _linux_gateway() -> tuple[str | None, str | None]:
 
 
 def _windows_gateway() -> tuple[str | None, str | None]:
+    """Read the default route from ``Get-NetRoute``.
+
+    The interface *index* is returned rather than the alias: the alias may
+    be non-ASCII and therefore garbled by a non-UTF-8 console.
+    """
     out = _run(
         [
             "powershell",
@@ -287,7 +316,7 @@ def _windows_gateway() -> tuple[str | None, str | None]:
             "-Command",
             "Get-NetRoute -DestinationPrefix '0.0.0.0/0' | "
             "Sort-Object RouteMetric | Select-Object -First 1 | "
-            'ForEach-Object { "$($_.NextHop)|$($_.InterfaceAlias)" }',
+            'ForEach-Object { "$($_.NextHop)|$($_.InterfaceIndex)" }',
         ]
     )
     if not out:
@@ -347,7 +376,7 @@ def _windows_dns_servers() -> list[str]:
             "-NoProfile",
             "-Command",
             "Get-DnsClientServerAddress -AddressFamily IPv4 | "
-            'ForEach-Object { "$($_.InterfaceAlias)|$($_.ServerAddresses -join \',\')" }',
+            'ForEach-Object { "$($_.InterfaceIndex)|$($_.ServerAddresses -join \',\')" }',
         ]
     )
     if not out:

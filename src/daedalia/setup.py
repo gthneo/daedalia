@@ -1,4 +1,10 @@
-"""Interactive configuration bootstrap."""
+"""Interactive configuration bootstrap.
+
+The wizard asks for *names* and *roles*, never for raw addresses unless the
+operator wants to type them. That keeps the resulting file free of
+environment-specific guesses: discovery fills the addresses in later, and the
+operator confirms each one.
+"""
 
 from __future__ import annotations
 
@@ -13,17 +19,47 @@ NETWORK_TEMPLATE: dict[str, Any] = {
     "dialers": {},
 }
 
-SECRET_TEMPLATE: dict[str, Any] = {
-    "#": "Secrets live here and are never committed. Copy to secrets.yaml.",
-}
+#: The secrets file ships as prose, not as a mapping. A YAML mapping cannot
+#: carry a comment that survives a round trip, so the example file is written
+#: verbatim.
+SECRETS_TEMPLATE = """# Secrets live here and are never committed.
+#
+# Refer to a secret from a check or an action with ${secret:key}.
+# For example:
+#
+#   api_key: "..."
+
+"""
+
+#: A starting point for checks.yaml. It is written as a comment so the
+#: operator fills it in rather than inheriting someone else's questions.
+CHECKS_TEMPLATE = """# Checks are read-only questions about the environment.
+#
+# checks:
+#   gateway-api:
+#     type: http
+#     url: "http://192.0.2.1:9090/version"
+#     description: "the gateway control API answers"
+"""
+
+#: A starting point for actions.yaml.
+ACTIONS_TEMPLATE = """# Actions change something. They refuse to run without --yes,
+# and they record a rollback entry before they execute.
+#
+# actions:
+#   publish:
+#     type: copy
+#     src: "/path/to/source"
+#     dst: "/path/to/target"
+#     summary: "publish the new file"
+"""
 
 
 def run_init(cfg: Config, interactive: bool = True) -> int:
     """Create a configuration skeleton, asking the operator what to call things.
 
-    The wizard asks for *names* and *roles*, never for raw addresses unless the
-    operator wants to type them. That keeps the resulting file free of
-    environment-specific guesses.
+    The wizard is safe to run twice: a file that already exists is left
+    alone, and the wizard only adds names the operator gave it.
     """
     cfg.root.mkdir(parents=True, exist_ok=True)
     print(f"configuration directory: {cfg.root}")
@@ -40,10 +76,17 @@ def run_init(cfg: Config, interactive: bool = True) -> int:
 
     secrets_path = cfg.root / "secrets.yaml"
     if not secrets_path.exists():
-        save(cfg, "secrets.yaml", dict(SECRET_TEMPLATE))
+        secrets_path.write_text(SECRETS_TEMPLATE, encoding="utf-8", newline="\n")
         print(f"wrote {secrets_path}")
 
-    append(cfg, Record(command="init", action="write", status="ok", detail={"root": str(cfg.root)}))
+    for name, template in (("checks.yaml", CHECKS_TEMPLATE), ("actions.yaml", ACTIONS_TEMPLATE)):
+        path = cfg.root / name
+        if not path.exists():
+            path.write_text(template, encoding="utf-8", newline="\n")
+            print(f"wrote {path}")
+
+    append(cfg, Record(command="init", action="write", status="ok",
+                       detail={"root": str(cfg.root)}))
     return 0
 
 
@@ -54,7 +97,7 @@ def _ask_sites(cfg: Config) -> None:
         if not name:
             break
         role = _prompt(f"  role of '{name}' (e.g. gateway, server, workstation)", "host")
-        entry = {"role": role}
+        entry: dict[str, Any] = {"role": role}
         address = _prompt(f"  address for '{name}' (blank to let discovery find it)", "")
         if address:
             entry["address"] = address
@@ -87,3 +130,6 @@ def _prompt(text: str, default: str) -> str:
     except EOFError:
         return default
     return answer or default
+
+
+__all__ = ["ACTIONS_TEMPLATE", "CHECKS_TEMPLATE", "NETWORK_TEMPLATE", "SECRETS_TEMPLATE", "run_init"]

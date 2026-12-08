@@ -112,7 +112,12 @@ def _proposal(
 
 # -- collectors -----------------------------------------------------------
 def _collect_interfaces(cfg: Config, result: DiscoveryResult) -> None:
-    """Propose the address of the local host's primary interface."""
+    """Propose the address of the local host's primary interface.
+
+    The interface that owns the default route wins, because that is the one
+    the host actually talks to the network through. Failing that, the first
+    non-loopback address is used.
+    """
     found = netinfo.interfaces()
     if not found:
         result.notes.append("no local interface address could be read")
@@ -129,7 +134,7 @@ def _collect_interfaces(cfg: Config, result: DiscoveryResult) -> None:
     result.proposals.append(
         _proposal(
             cfg,
-            ("sites", "localhost", "address"),
+            ("sites", "thishost", "address"),
             primary.address,
             f"local interface {primary.name} via {primary.source}",
             confidence,
@@ -223,7 +228,7 @@ def _collect_listening(cfg: Config, result: DiscoveryResult) -> None:
         result.proposals.append(
             _proposal(
                 cfg,
-                ("sites", "localhost", "ports", service),
+                ("sites", "thishost", "ports", service),
                 listener.port,
                 f"listening socket via {listener.source}",
                 "medium",
@@ -347,7 +352,9 @@ def confirm(proposals: list[Proposal]) -> list[Proposal]:
         elif answer in ("a", "all"):
             accept_rest = True
             accepted.append(item)
-        elif answer in ("r", "reject", "n", "no", ""):
+        elif answer in ("r", "reject"):
+            reject_rest = True
+        elif answer in ("n", "no", ""):
             continue
         elif answer in ("q", "quit"):
             print("    stopped")
@@ -394,7 +401,26 @@ def _write(cfg: Config, accepted: list[Proposal]) -> tuple[Path | None, int]:
             cursor = nxt
         cursor[prop.path[-1]] = prop.value
         changed += 1
+
+    # The version belongs to network.yaml even when no proposal touches it,
+    # so the network file is always written with the sections that own it.
+    network_sections = {
+        key: value
+        for key, value in cfg.data.items()
+        if cfg.section_file(key) == "network.yaml"
+    }
     for section, payload in sections.items():
+        if cfg.section_file(section) != "network.yaml":
+            continue
+        merged = dict(network_sections.get(section) or {})
+        _merge_dict(merged, payload)
+        network_sections[section] = merged
+    if network_sections:
+        last = cfg.save_network(network_sections)
+
+    for section, payload in sections.items():
+        if cfg.section_file(section) == "network.yaml":
+            continue
         merged = dict(cfg.data.get(section) or {})
         _merge_dict(merged, payload)
         last = cfg.save_section(section, merged)
@@ -458,6 +484,7 @@ def run_discover(
         return 0
 
     _merge(cfg, accepted)
+    cfg.ensure_version()
     target, changed = _write(cfg, accepted)
     print(f"\nwrote {changed} value(s)" + (f" to {target}" if target else ""))
     append(cfg, Record(command="discover", action="write", status="ok",

@@ -11,6 +11,15 @@ from daedalia.config import Config
 from daedalia.evidence import Record, append
 
 
+def _state(entry: rollback.RollbackEntry) -> str:
+    """Describe how an entry would be undone."""
+    if entry.undo_kind == "command":
+        return "inverse command"
+    if entry.created:
+        return f"created {entry.target}"
+    return f"changed {entry.target}"
+
+
 def run_rollback(
     cfg: Config,
     last: int = 1,
@@ -32,8 +41,7 @@ def run_rollback(
             return 0
         print(f"{len(entries)} pending rollback(s):")
         for entry in entries:
-            state = "created" if entry.created else "changed"
-            print(f"  {entry.id}  {entry.timestamp}  {entry.action:20} {state:8} {entry.target or '-'}")
+            print(f"  {entry.id}  {entry.timestamp}  {entry.action:20} {_state(entry)}")
         return 0
 
     if entry_id:
@@ -54,8 +62,7 @@ def run_rollback(
 
     print(f"{len(targets)} rollback(s) selected:")
     for entry in targets:
-        state = "created" if entry.created else "changed"
-        print(f"  {entry.id}  {entry.action:20} {state:8} {entry.target or '-'}")
+        print(f"  {entry.id}  {entry.action:20} {_state(entry)}")
 
     if not confirmed:
         print("\nrefusing to roll back without --yes")

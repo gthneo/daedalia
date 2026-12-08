@@ -385,7 +385,7 @@ def _validate_secret_leaks(cfg: Config) -> list[Finding]:
     for filename, payload in cfg.files.items():
         if filename == SECRET_FILE:
             continue
-        for path, value in _walk(payload, filename):
+        for path, value in _walk(payload, ""):
             key = path.rsplit(".", 1)[-1].lower()
             if not any(hint in key for hint in SECRET_KEY_HINTS):
                 continue
@@ -404,7 +404,12 @@ def _validate_secret_leaks(cfg: Config) -> list[Finding]:
 
 
 def _walk(node: Any, prefix: str) -> Iterable[tuple[str, Any]]:
-    """Yield ``(path, value)`` for every scalar in a nested structure."""
+    """Yield ``(path, value)`` for every scalar in a nested structure.
+
+    The path is relative to the file it lives in: the file is named in the
+    finding's ``file`` field, so repeating it in the path would only make the
+    message longer.
+    """
     if isinstance(node, dict):
         for key, value in node.items():
             yield from _walk(value, f"{prefix}.{key}" if prefix else str(key))
