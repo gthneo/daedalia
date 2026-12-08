@@ -2,6 +2,10 @@
 
 Built on the standard library only. A daemon that has to run on a locked-down
 host should not need a dependency tree to say hello.
+
+The CLI boundary is kept clean on purpose: every command returns an exit
+code and prints a message a human can act on. A traceback is a bug report
+about the tool, never an answer to the operator's question.
 """
 
 from __future__ import annotations
@@ -11,7 +15,7 @@ import sys
 from collections.abc import Callable, Sequence
 
 from daedalia import __version__
-from daedalia.config import Config, default_config_dir, load
+from daedalia.config import Config, ConfigError, default_config_dir, load
 
 
 def _add_common(parser: argparse.ArgumentParser) -> None:
@@ -42,6 +46,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="confirm each proposed value before it is written",
     )
     p_disc.add_argument("--dry-run", action="store_true", help="print proposals without writing")
+    p_disc.add_argument(
+        "--yes",
+        action="store_true",
+        help="accept every proposal; without it or --interactive nothing is written",
+    )
 
     p_status = sub.add_parser("status", help="report current known state (read-only)")
     _add_common(p_status)
@@ -62,6 +71,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_log = sub.add_parser("log", help="show the evidence trail")
     _add_common(p_log)
     p_log.add_argument("--last", type=int, default=20, help="number of records to show")
+    p_log.add_argument(
+        "--since",
+        default=None,
+        help="only records newer than this duration, e.g. 2h, 30m, 7d",
+    )
+    p_log.add_argument("--json", action="store_true", help="print records as JSON")
+    p_log.add_argument("--summary", action="store_true", help="print counts by command and status")
+    p_log.add_argument("--correlation", default="", help="only records with this correlation id")
+
+    p_rb = sub.add_parser("rollback", help="restore a previous state")
+    _add_common(p_rb)
+    p_rb.add_argument("--list", action="store_true", help="show what can be undone")
+    p_rb.add_argument("--last", type=int, default=1, help="roll back the N most recent mutations")
+    p_rb.add_argument("--id", default="", help="roll back one entry by id")
+    p_rb.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm the restore; without it the rollback is refused",
+    )
 
     p_doctor = sub.add_parser("doctor", help="verify installation and configuration")
     _add_common(p_doctor)
@@ -83,7 +111,12 @@ def _cmd_discover(args: argparse.Namespace) -> int:
     from daedalia.discover import run_discover
 
     cfg = _resolve_config(args)
-    return run_discover(cfg, interactive=args.interactive, dry_run=args.dry_run)
+    return run_discover(
+        cfg,
+        interactive=args.interactive,
+        dry_run=args.dry_run,
+        confirmed=args.yes,
+    )
 
 
 def _cmd_status(args: argparse.Namespace) -> int:
@@ -97,9 +130,13 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
     cfg = _resolve_config(args)
     if not args.name:
+        if not cfg.checks():
+            print("no checks configured")
+            return 0
         for name, spec in cfg.checks().items():
             desc = spec.get("description", "") if isinstance(spec, dict) else ""
-            print(f"  {name:24} {desc}")
+            kind = spec.get("type", "") if isinstance(spec, dict) else ""
+            print(f"  {name:24} {kind:8} {desc}")
         return 0
     return run_check(cfg, args.name)
 
@@ -111,9 +148,36 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_log(args: argparse.Namespace) -> int:
-    from daedalia.evidence import show_log
+    from daedalia.evidence import parse_since, show_log
 
-    return show_log(_resolve_config(args), last=args.last)
+    since = None
+    if args.since:
+        try:
+            since = parse_since(args.since)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            print("  expected a duration such as 30m, 2h or 7d", file=sys.stderr)
+            return 2
+    return show_log(
+        _resolve_config(args),
+        last=args.last,
+        since=since,
+        as_json=args.json,
+        summary=args.summary,
+        correlation_id=args.correlation,
+    )
+
+
+def _cmd_rollback(args: argparse.Namespace) -> int:
+    from daedalia.rollback_cli import run_rollback
+
+    return run_rollback(
+        _resolve_config(args),
+        last=args.last,
+        entry_id=args.id,
+        confirmed=args.yes,
+        list_only=args.list,
+    )
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
@@ -129,6 +193,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "check": _cmd_check,
     "run": _cmd_run,
     "log": _cmd_log,
+    "rollback": _cmd_rollback,
     "doctor": _cmd_doctor,
 }
 
@@ -148,6 +213,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return 130
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         print(f"error: {exc}", file=sys.stderr)
+        print(f"  ({type(exc).__name__})", file=sys.stderr)
         return 1

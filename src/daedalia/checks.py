@@ -13,8 +13,8 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from daedalia.config import Config
-from daedalia.evidence import Record, append
+from daedalia.config import Config, SecretError, resolve_refs
+from daedalia.evidence import Record, append, new_correlation_id
 
 #: Registry of check implementations keyed by name.
 CHECKS: dict[str, Callable[[Config, dict[str, Any]], tuple[bool, str]]] = {}
@@ -98,13 +98,16 @@ def _check_tls(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
         return False, "missing host"
     context = ssl.create_default_context()
     try:
-        with (
-            socket.create_connection((host, port), timeout=float(spec.get("timeout", 8.0))) as sock,
-            context.wrap_socket(sock, server_hostname=server_hostname) as tls,
-        ):
-            cert = tls.getpeercert()
-            issuer = _issuer_name(cert)
-            return True, f"{server_hostname}:{port} tls ok, issuer={issuer}"
+        with socket.create_connection((host, port), timeout=float(spec.get("timeout", 8.0))) as sock, \
+                context.wrap_socket(sock, server_hostname=server_hostname) as tls:
+            cert = tls.getpeercert() or {}
+            issuer = ""
+            for part in cert.get("issuer", ()) or ():
+                if isinstance(part, tuple) and len(part) == 2:
+                    key, value = part
+                    if key == "organizationName":
+                        issuer = str(value)
+            return True, f"{server_hostname}:{port} tls ok, issuer={issuer or '?'}"
     except Exception as exc:  # noqa: BLE001 - ssl raises many types
         return False, f"{server_hostname}:{port} tls failed: {exc}"
 
@@ -122,7 +125,11 @@ def _issuer_name(cert: Any) -> str:
 
 
 def _resolve_via(name: str, server: str, timeout: float) -> list[str]:
-    """Resolve a name against a specific DNS server, over UDP."""
+    """Resolve a name against a specific DNS server, over UDP.
+
+    Only A records are read, which is all the toolkit needs: a check asks
+    "does this server resolve this name", not "give me every record type".
+    """
     import random
     import struct
 
@@ -137,13 +144,27 @@ def _resolve_via(name: str, server: str, timeout: float) -> list[str]:
         data, _ = sock.recvfrom(4096)
     finally:
         sock.close()
+
     answers: list[str] = []
+    if len(data) < 12:
+        return answers
     count = struct.unpack(">HHHHHH", data[:12])[3]
     offset = 12
     for _ in range(count):
-        while data[offset]:
+        if offset >= len(data):
+            break
+        # Skip the question name.
+        while offset < len(data) and data[offset] != 0:
             offset += data[offset] + 1
-        offset += 5
+        offset += 5  # null terminator plus QTYPE and QCLASS
+        if offset + 10 > len(data):
+            break
+        rtype, _rclass, _ttl, rdlength = struct.unpack(">HHIH", data[offset : offset + 10])
+        offset += 10
+        rdata = data[offset : offset + rdlength]
+        offset += rdlength
+        if rtype == 1 and rdlength == 4:
+            answers.append(socket.inet_ntoa(rdata))
     return answers
 
 
@@ -152,15 +173,30 @@ def run_check(cfg: Config, name: str) -> int:
     spec = cfg.checks().get(name)
     if not isinstance(spec, dict):
         print(f"unknown check: {name}")
+        available = ", ".join(sorted(cfg.checks())) or "none"
+        print(f"  known checks: {available}")
         return 2
 
     kind = str(spec.get("type", "tcp"))
     impl = CHECKS.get(kind)
     if impl is None:
         print(f"unknown check type: {kind}")
+        print(f"  known types: {', '.join(sorted(CHECKS))}")
         return 2
 
-    ok, message = impl(cfg, spec)
+    correlation = new_correlation_id()
+    try:
+        resolved = resolve_refs(cfg, spec)
+    except SecretError as exc:
+        print(f"  [FAIL] {name}: {exc}")
+        append(
+            cfg,
+            Record(command="check", target=name, action="read", status="fail",
+                   detail={"type": kind, "message": str(exc)}, correlation_id=correlation),
+        )
+        return 2
+
+    ok, message = impl(cfg, resolved)
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}: {message}")
     append(
         cfg,
@@ -170,6 +206,7 @@ def run_check(cfg: Config, name: str) -> int:
             action="read",
             status="ok" if ok else "fail",
             detail={"type": kind, "message": message},
+            correlation_id=correlation,
         ),
     )
     return 0 if ok else 1
