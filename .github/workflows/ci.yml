@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run tests
+        run: pytest -q
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: ruff
+        run: ruff check .
+
+      - name: ruff format check
+        run: ruff format --check .
+
+      - name: mypy
+        run: mypy src
+
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    needs: [test, lint]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install build
+          python -m build
+
+      - name: Check the built wheel installs
+        run: |
+          python -m venv /tmp/verify
+          /tmp/verify/bin/pip install dist/*.whl
+          /tmp/verify/bin/daedalia --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  no-hardcoded-endpoints:
+    name: no hardcoded endpoints
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fail on real-world addresses in source
+        # Documentation ranges (RFC 5737) and loopback are fine.
+        # Everything else suggests an environment specific leaked into code.
+        run: |
+          set -euo pipefail
+          # 192.0.2.0/24  198.51.100.0/24  203.0.113.0/24  127.0.0.0/8  0.0.0.0  255.255.255.255
+          pattern='([0-9]{1,3}\.){3}[0-9]{1,3}'
+          hits=$(grep -rnE "$pattern" src/ \
+            | grep -vE '\b(192\.0\.2|198\.51\.100|203\.0\.113|127)\.' \
+            | grep -vE '\b0\.0\.0\.0\b|\b255\.255\.255\.255\b' \
+            || true)
+          if [ -n "$hits" ]; then
+            echo "Real-world addresses found in src/:"
+            echo "$hits"
+            exit 1
+          fi
+          echo "ok: no real-world addresses in src/"
+
+      - name: Fail on committed secrets
+        run: |
+          set -euo pipefail
+          if [ -f secrets.yaml ]; then
+            echo "secrets.yaml must not be committed"
+            exit 1
+          fi
+          echo "ok: no secrets.yaml"
