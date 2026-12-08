@@ -10,7 +10,8 @@ import socket
 import ssl
 import urllib.error
 import urllib.request
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from daedalia.config import Config
 from daedalia.evidence import Record, append
@@ -19,7 +20,12 @@ from daedalia.evidence import Record, append
 CHECKS: dict[str, Callable[[Config, dict[str, Any]], tuple[bool, str]]] = {}
 
 
-def check(name: str) -> Callable[[Callable[[Config, dict[str, Any]], tuple[bool, str]]], Callable[[Config, dict[str, Any]], tuple[bool, str]]]:
+def check(
+    name: str,
+) -> Callable[
+    [Callable[[Config, dict[str, Any]], tuple[bool, str]]],
+    Callable[[Config, dict[str, Any]], tuple[bool, str]],
+]:
     """Register a check implementation."""
 
     def wrap(func: Callable[[Config, dict[str, Any]], tuple[bool, str]]):
@@ -54,7 +60,7 @@ def _check_dns(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
         if server:
             answers = _resolve_via(name, str(server), float(spec.get("timeout", 3.0)))
         else:
-            answers = sorted({ai[4][0] for ai in socket.getaddrinfo(name, None)})
+            answers = sorted({str(ai[4][0]) for ai in socket.getaddrinfo(name, None)})
     except OSError as exc:
         return False, f"{name} failed: {exc}"
     if not answers:
@@ -92,13 +98,27 @@ def _check_tls(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
         return False, "missing host"
     context = ssl.create_default_context()
     try:
-        with socket.create_connection((host, port), timeout=float(spec.get("timeout", 8.0))) as sock:
-            with context.wrap_socket(sock, server_hostname=server_hostname) as tls:
-                cert = tls.getpeercert()
-                issuer = dict(x[0] for x in cert.get("issuer", ())).get("organizationName", "?")
-                return True, f"{server_hostname}:{port} tls ok, issuer={issuer}"
+        with (
+            socket.create_connection((host, port), timeout=float(spec.get("timeout", 8.0))) as sock,
+            context.wrap_socket(sock, server_hostname=server_hostname) as tls,
+        ):
+            cert = tls.getpeercert()
+            issuer = _issuer_name(cert)
+            return True, f"{server_hostname}:{port} tls ok, issuer={issuer}"
     except Exception as exc:  # noqa: BLE001 - ssl raises many types
         return False, f"{server_hostname}:{port} tls failed: {exc}"
+
+
+def _issuer_name(cert: Any) -> str:
+    """Return the organisation name from a parsed certificate, if present."""
+    if not isinstance(cert, dict):
+        return "?"
+    issuer = cert.get("issuer") or ()
+    for entry in issuer:
+        for key, value in entry:
+            if key == "organizationName" and isinstance(value, str):
+                return value
+    return "?"
 
 
 def _resolve_via(name: str, server: str, timeout: float) -> list[str]:
@@ -117,7 +137,7 @@ def _resolve_via(name: str, server: str, timeout: float) -> list[str]:
         data, _ = sock.recvfrom(4096)
     finally:
         sock.close()
-    answers = []
+    answers: list[str] = []
     count = struct.unpack(">HHHHHH", data[:12])[3]
     offset = 12
     for _ in range(count):

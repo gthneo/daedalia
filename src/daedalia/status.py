@@ -43,8 +43,15 @@ def run_status(cfg: Config) -> int:
                 mark = "up" if _ping(str(address), int(port)) else "unreachable"
                 print(f"      egress {'reachable' if mark == 'up' else 'unreachable'}")
 
-    append(cfg, Record(command="status", action="read", status="ok",
-                       detail={"sites": len(sites), "dialers": len(dialers)}))
+    append(
+        cfg,
+        Record(
+            command="status",
+            action="read",
+            status="ok",
+            detail={"sites": len(sites), "dialers": len(dialers)},
+        ),
+    )
     return 0
 
 

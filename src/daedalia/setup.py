@@ -43,8 +43,7 @@ def run_init(cfg: Config, interactive: bool = True) -> int:
         save(cfg, "secrets.yaml", dict(SECRET_TEMPLATE))
         print(f"wrote {secrets_path}")
 
-    append(cfg, Record(command="init", action="write", status="ok",
-                       detail={"root": str(cfg.root)}))
+    append(cfg, Record(command="init", action="write", status="ok", detail={"root": str(cfg.root)}))
     return 0
 
 

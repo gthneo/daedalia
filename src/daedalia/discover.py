@@ -154,23 +154,31 @@ def run_discover(cfg: Config, interactive: bool = False, dry_run: bool = False) 
 
     accepted: list[Proposal] = []
     for prop in proposals:
-        if interactive:
-            if not _confirm(f"  write {prop.dotted} = {prop.value!r}?"):
-                print(f"    skipped {prop.dotted}")
-                continue
+        if interactive and not _confirm(f"  write {prop.dotted} = {prop.value!r}?"):
+            print(f"    skipped {prop.dotted}")
+            continue
         accepted.append(prop)
 
     if not accepted:
         print("\nnothing written")
-        append(cfg, Record(command="discover", action="read", status="skipped",
-                           detail={"proposed": len(proposals)}))
+        append(
+            cfg,
+            Record(
+                command="discover",
+                action="read",
+                status="skipped",
+                detail={"proposed": len(proposals)},
+            ),
+        )
         return 0
 
     _merge(cfg, accepted)
     target = save(cfg, "network.yaml", cfg.data)
     print(f"\nwrote {len(accepted)} value(s) to {target}")
-    append(cfg, Record(command="discover", action="write", status="ok",
-                       detail={"written": len(accepted)}))
+    append(
+        cfg,
+        Record(command="discover", action="write", status="ok", detail={"written": len(accepted)}),
+    )
     return 0
 
 

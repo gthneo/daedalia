@@ -56,9 +56,7 @@ def test_multiple_files_merge_shallowly(tmp_path: Path) -> None:
     (tmp_path / "network.yaml").write_text(
         "version: 1\nsites:\n  a:\n    address: 1.1.1.1\n", encoding="utf-8"
     )
-    (tmp_path / "checks.yaml").write_text(
-        "checks:\n  c:\n    type: tcp\n", encoding="utf-8"
-    )
+    (tmp_path / "checks.yaml").write_text("checks:\n  c:\n    type: tcp\n", encoding="utf-8")
     cfg = load(tmp_path)
     assert cfg.get("sites", "a", "address") == "1.1.1.1"
     assert cfg.get("checks", "c", "type") == "tcp"

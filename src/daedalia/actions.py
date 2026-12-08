@@ -9,6 +9,7 @@ An action changes something, so it is held to a higher bar than a check:
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from typing import Any
@@ -31,8 +32,16 @@ def run_action(cfg: Config, name: str, confirmed: bool = False) -> int:
         print(f"refusing to run '{name}' without --yes")
         print(f"  action : {summary}")
         print("  re-run with --yes to execute")
-        append(cfg, Record(command="run", target=name, action="none", status="refused",
-                           detail={"summary": summary}))
+        append(
+            cfg,
+            Record(
+                command="run",
+                target=name,
+                action="none",
+                status="refused",
+                detail={"summary": summary},
+            ),
+        )
         return 3
 
     backup: str | None = None
@@ -103,7 +112,7 @@ def _backup_copy(cfg: Config, name: str, spec: dict[str, Any]) -> str | None:
     if not dst:
         return None
     source = str(dst)
-    if not shutil.os.path.exists(source):
+    if not os.path.exists(source):
         return None
     backup_dir = cfg.root / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
@@ -121,7 +130,7 @@ def _backup_command(cfg: Config, name: str, spec: dict[str, Any]) -> str | None:
     if not watch:
         return None
     source = str(watch)
-    if not shutil.os.path.exists(source):
+    if not os.path.exists(source):
         return None
     backup_dir = cfg.root / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)

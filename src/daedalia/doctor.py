@@ -63,9 +63,15 @@ def run_doctor(cfg: Config) -> int:
     else:
         print("\nno problems found")
 
-    append(cfg, Record(command="doctor", action="read",
-                       status="ok" if problems == 0 else "warn",
-                       detail={"problems": problems}))
+    append(
+        cfg,
+        Record(
+            command="doctor",
+            action="read",
+            status="ok" if problems == 0 else "warn",
+            detail={"problems": problems},
+        ),
+    )
     return 0 if problems == 0 else 1
 
 
