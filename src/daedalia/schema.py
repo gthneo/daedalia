@@ -90,6 +90,11 @@ class ValidationResult:
         return [f.message() for f in self.findings]
 
 
+#: The marker used instead of a credential value. It is fixed, so a reader
+#: can recognise a redacted value without having to guess.
+REDACTED = "<redacted>"
+
+
 def _describe(value: Any) -> str:
     """Describe a value in a way a human can act on."""
     if value is None:
@@ -105,6 +110,17 @@ def _describe(value: Any) -> str:
     if isinstance(value, list):
         return f"a list with {len(value)} item(s)"
     return type(value).__name__
+
+
+def _describe_secret(value: Any) -> str:
+    """Describe a credential-shaped value without revealing it.
+
+    A finding that quotes the value it is complaining about puts the secret
+    into a log file, a terminal scrollback and a CI transcript. The finding
+    only needs to say where the value is and what to do about it, so the
+    value is replaced by a fixed marker.
+    """
+    return REDACTED
 
 
 def _owner_file(section: str) -> str:
@@ -436,7 +452,7 @@ def _validate_secret_leaks(cfg: Config) -> list[Finding]:
                     filename,
                     path,
                     "no credential; reference ${secret:...} instead",
-                    _describe(value),
+                    _describe_secret(value),
                     severity=WARNING,
                     hint="this value looks like a credential",
                 )
@@ -488,6 +504,7 @@ __all__ = [
     "CHECK_REQUIRED",
     "ERROR",
     "Finding",
+    "REDACTED",
     "ValidationResult",
     "WARNING",
     "check_files_present",

@@ -9,13 +9,30 @@ The journal is newline-delimited JSON, one file per day, under
 
 * an id,
 * the time it was recorded,
-* what changed (the action name and the file it touched),
+* what changed (the action name and the files it touched),
 * where the previous content lives (the backup path), or that the file did
   not exist before,
-* whether the mutation has already been rolled back.
+* the state it is in.
 
-Rolling back is itself a mutation, so it needs the same confirmation as
-``daedalia run``.
+Three states matter, and they exist because "did it work?" is not the only
+question that matters after a failure:
+
+``attempted``
+    The mutation was prepared and the journal entry was written, but the
+    outcome is unknown. A command that timed out leaves this state: it may
+    have changed something, and the operator must be able to roll back
+    regardless.
+
+``applied``
+    The mutation ran and the tool believes it completed.
+
+``undone``
+    The mutation was rolled back.
+
+An entry is written in the ``attempted`` state *before* the child process
+starts. It is moved to ``applied`` only once the tool knows the outcome.
+That ordering is the whole point: an entry that exists is an entry the
+operator can use.
 """
 
 from __future__ import annotations
@@ -29,6 +46,11 @@ from typing import Any
 
 from daedalia.config import Config
 
+#: The journal entry states.
+ATTEMPTED = "attempted"
+APPLIED = "applied"
+UNDONE = "undone"
+
 
 def journal_dir(cfg: Config) -> Path:
     """Return the directory holding the rollback journal."""
@@ -41,6 +63,29 @@ def backup_dir(cfg: Config) -> Path:
 
 
 @dataclass
+class FileRecord:
+    """One file touched by a mutation, and how to put it back."""
+
+    #: The absolute path of the file.
+    path: str = ""
+    #: Where the previous content was stored, empty when the file is new.
+    backup: str = ""
+    #: True when the file did not exist before the mutation.
+    created: bool = False
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True)
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> FileRecord:
+        return cls(
+            path=str(payload.get("path", "")),
+            backup=str(payload.get("backup", "")),
+            created=bool(payload.get("created", False)),
+        )
+
+
+@dataclass
 class RollbackEntry:
     """One recorded mutation and how to undo it."""
 
@@ -49,21 +94,29 @@ class RollbackEntry:
     action: str = ""
     kind: str = ""
     summary: str = ""
-    #: The file that was changed.
+    #: The action's own description of the change.
+    detail: str = ""
+    #: "attempted", "applied" or "undone".
+    state: str = ATTEMPTED
+    #: The primary file that was changed.
     target: str = ""
     #: Where the previous content was stored, empty when the file is new.
     backup: str = ""
     #: True when the target did not exist before the mutation.
     created: bool = False
-    #: The action's own description of the change.
-    detail: str = ""
-    #: How to undo: "backup" restores a file, "command" re-runs an inverse.
+    #: Every file the mutation touched, primary target first.
+    files: list[FileRecord] = field(default_factory=list)
+    #: Directories the mutation created, outermost first.
+    created_dirs: list[str] = field(default_factory=list)
+    #: How to undo: "backup" restores files, "command" re-runs an inverse.
     undo_kind: str = ""
     #: The inverse command, when ``undo_kind`` is "command".
     undo_argv: list[str] = field(default_factory=list)
     #: Set once the entry has been rolled back.
     rolled_back: bool = False
     rolled_back_at: str = ""
+    #: Why the mutation ended the way it did.
+    outcome: str = ""
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True)
@@ -71,7 +124,28 @@ class RollbackEntry:
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> RollbackEntry:
         known = {key: payload.get(key) for key in cls.__dataclass_fields__}
+        files = payload.get("files")
+        if isinstance(files, list):
+            known["files"] = [
+                item if isinstance(item, FileRecord) else FileRecord.from_dict(item)
+                for item in files
+                if isinstance(item, dict)
+            ]
+        created_dirs = payload.get("created_dirs")
+        if isinstance(created_dirs, list):
+            known["created_dirs"] = [str(item) for item in created_dirs]
+        undo_argv = payload.get("undo_argv")
+        if isinstance(undo_argv, list):
+            known["undo_argv"] = [str(item) for item in undo_argv]
         return cls(**{key: value for key, value in known.items() if value is not None})
+
+    def add_file(self, record: FileRecord) -> None:
+        """Record another file this mutation touched."""
+        self.files.append(record)
+        if not self.target:
+            self.target = record.path
+            self.backup = record.backup
+            self.created = record.created
 
 
 def new_id(cfg: Config) -> str:
@@ -95,6 +169,15 @@ def append_entry(cfg: Config, entry: RollbackEntry) -> Path:
     with target.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(entry.to_json() + "\n")
     return target
+
+
+def update_entry(cfg: Config, entry: RollbackEntry) -> None:
+    """Write the current state of an entry back to the journal.
+
+    The entry is replaced in place by id, so the journal keeps one line per
+    mutation rather than growing a second line per state change.
+    """
+    _rewrite_journal(cfg, entry)
 
 
 def read_entries(cfg: Config) -> list[RollbackEntry]:
@@ -122,8 +205,12 @@ def read_entries(cfg: Config) -> list[RollbackEntry]:
 
 
 def pending_entries(cfg: Config) -> list[RollbackEntry]:
-    """Return the entries that have not been rolled back, oldest first."""
-    return [entry for entry in read_entries(cfg) if not entry.rolled_back]
+    """Return the entries that have not been undone, oldest first.
+
+    An entry in the ``attempted`` state counts as pending: the outcome is
+    unknown, so the operator must still be able to roll it back.
+    """
+    return [entry for entry in read_entries(cfg) if entry.state != UNDONE]
 
 
 def backup_file(cfg: Config, entry: RollbackEntry, target: Path) -> Path | None:
@@ -142,24 +229,88 @@ def backup_file(cfg: Config, entry: RollbackEntry, target: Path) -> Path | None:
     return destination
 
 
+def prepare_file(cfg: Config, entry: RollbackEntry, target: Path) -> FileRecord:
+    """Prepare one file for a mutation, without changing it.
+
+    The previous content is copied aside *before* anything is written, so
+    the recovery information exists even if the mutation then fails.
+
+    Returns a :class:`FileRecord` describing how to put the file back.
+    """
+    if target.exists():
+        saved = backup_file(cfg, entry, target)
+        return FileRecord(path=str(target), backup=str(saved) if saved else "", created=False)
+    return FileRecord(path=str(target), backup="", created=True)
+
+
+def prepare_dirs(cfg: Config, entry: RollbackEntry, target: Path) -> list[str]:
+    """Note the directories a mutation will have to create.
+
+    Only the directories that do not exist yet are recorded, outermost
+    first. On rollback they are removed again, deepest first, and only while
+    they are still empty.
+    """
+    missing: list[str] = []
+    parent = target.parent
+    while not parent.exists() and parent != parent.parent:
+        missing.append(str(parent))
+        parent = parent.parent
+    missing.reverse()
+    entry.created_dirs = missing
+    return missing
+
+
 def restore(cfg: Config, entry: RollbackEntry) -> tuple[bool, str]:
     """Undo one recorded mutation.
 
     * A mutation with an inverse command re-runs that command.
     * A mutation that created a file removes the file again.
     * A mutation that changed a file restores the backup copy.
+    * Directories the mutation created are removed, deepest first, and only
+      while they are still empty.
 
     Refuses when the backup is gone: restoring from a missing backup would
     silently destroy the current content.
     """
-    if entry.rolled_back:
+    if entry.state == UNDONE:
         return False, f"entry {entry.id} was already rolled back"
     if entry.undo_kind == "command":
-        return _run_undo(entry)
-    target = Path(entry.target) if entry.target else None
+        ok, message = _run_undo(entry)
+        if ok:
+            _remove_dirs(entry)
+        return ok, message
+
+    records = entry.files or _legacy_records(entry)
+    if not records:
+        return False, f"entry {entry.id} names no file to restore"
+
+    problems: list[str] = []
+    for record in records:
+        ok, message = _restore_one(record)
+        if not ok:
+            problems.append(message)
+    _remove_dirs(entry)
+    if problems:
+        return False, "; ".join(problems)
+    return True, f"restored {len(records)} file(s)"
+
+
+def _legacy_records(entry: RollbackEntry) -> list[FileRecord]:
+    """Build a file record from the pre-``files`` fields.
+
+    Entries written by an older build carry a single target and backup.
+    """
+    if not entry.target:
+        return []
+    return [FileRecord(path=entry.target, backup=entry.backup, created=entry.created)]
+
+
+def _restore_one(record: FileRecord) -> tuple[bool, str]:
+    """Put one file back the way it was."""
+    target = Path(record.path) if record.path else None
     if target is None:
-        return False, f"entry {entry.id} names no target file"
-    if entry.created:
+        return False, "a record names no file"
+    if record.created:
         if not target.exists():
             return True, f"{target} already absent"
         try:
@@ -167,9 +318,9 @@ def restore(cfg: Config, entry: RollbackEntry) -> tuple[bool, str]:
         except OSError as exc:
             return False, f"cannot remove {target}: {exc}"
         return True, f"removed {target}"
-    if not entry.backup:
-        return False, f"entry {entry.id} has no backup to restore from"
-    backup = Path(entry.backup)
+    if not record.backup:
+        return False, f"{target} has no backup to restore from"
+    backup = Path(record.backup)
     if not backup.exists():
         return False, f"backup {backup} no longer exists; refusing to restore"
     try:
@@ -178,6 +329,32 @@ def restore(cfg: Config, entry: RollbackEntry) -> tuple[bool, str]:
     except OSError as exc:
         return False, f"cannot restore {target}: {exc}"
     return True, f"restored {target} from {backup}"
+
+
+def _remove_dirs(entry: RollbackEntry) -> None:
+    """Remove the directories the mutation created, deepest first.
+
+    A directory that is not empty is left alone: something else put
+    something in it, and removing it would destroy data that has nothing to
+    do with this mutation.
+    """
+    for path in sorted(entry.created_dirs, key=len, reverse=True):
+        directory = Path(path)
+        if not directory.is_dir():
+            continue
+        try:
+            next(directory.iterdir())
+        except StopIteration:
+            try:
+                directory.rmdir()
+            except OSError:
+                continue
+        except OSError:
+            continue
+        else:
+            entry.outcome = (entry.outcome + "; " if entry.outcome else "") + (
+                f"{directory} not empty; left in place"
+            )
 
 
 def _run_undo(entry: RollbackEntry) -> tuple[bool, str]:
@@ -202,8 +379,9 @@ def _run_undo(entry: RollbackEntry) -> tuple[bool, str]:
 
 
 def mark_rolled_back(cfg: Config, entry: RollbackEntry) -> None:
-    """Mark an entry as rolled back, in place, and in the journal."""
+    """Mark an entry as undone, in place, and in the journal."""
     entry.rolled_back = True
+    entry.state = UNDONE
     entry.rolled_back_at = datetime.now(timezone.utc).isoformat()
     _rewrite_journal(cfg, entry)
 
@@ -247,7 +425,11 @@ def _rewrite_journal(cfg: Config, updated: RollbackEntry) -> None:
 
 
 __all__ = [
+    "APPLIED",
+    "ATTEMPTED",
+    "FileRecord",
     "RollbackEntry",
+    "UNDONE",
     "append_entry",
     "backup_dir",
     "backup_file",
@@ -255,6 +437,9 @@ __all__ = [
     "mark_rolled_back",
     "new_id",
     "pending_entries",
+    "prepare_dirs",
+    "prepare_file",
     "read_entries",
     "restore",
+    "update_entry",
 ]

@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from daedalia import netinfo
+from daedalia import netinfo, transaction
 from daedalia.config import Config
 from daedalia.evidence import Record, append
 
@@ -376,10 +376,13 @@ def _merge(cfg: Config, accepted: list[Proposal]) -> None:
 def _write(cfg: Config, accepted: list[Proposal]) -> tuple[Path | None, int]:
     """Write accepted proposals to the file that owns each section.
 
+    The write is journalled: the original bytes of every file that is
+    touched are stored and the journal entry is written before the first
+    byte is written, so the change can be undone.
+
     Returns the last written path and the number of values that actually
     changed, so a repeated run reports "0 changed" instead of rewriting.
     """
-
     changed = 0
     last: Path | None = None
     sections: dict[str, dict[str, Any]] = {}
@@ -398,6 +401,11 @@ def _write(cfg: Config, accepted: list[Proposal]) -> tuple[Path | None, int]:
         cursor[prop.path[-1]] = prop.value
         changed += 1
 
+    if changed == 0:
+        # Nothing changed, so nothing is written. Rewriting the file would
+        # strip the comments a human put in it for nothing.
+        return last, 0
+
     # The version belongs to network.yaml even when no proposal touches it,
     # so the network file is always written with the sections that own it.
     network_sections = {
@@ -409,15 +417,35 @@ def _write(cfg: Config, accepted: list[Proposal]) -> tuple[Path | None, int]:
         merged = dict(network_sections.get(section) or {})
         _merge_dict(merged, payload)
         network_sections[section] = merged
-    if network_sections:
-        last = cfg.save_network(network_sections)
 
-    for section, payload in sections.items():
-        if cfg.section_file(section) == "network.yaml":
-            continue
-        merged = dict(cfg.data.get(section) or {})
-        _merge_dict(merged, payload)
-        last = cfg.save_section(section, merged)
+    targets = [cfg.root / "network.yaml"]
+    for section in sections:
+        if cfg.section_file(section) != "network.yaml":
+            targets.append(cfg.root / cfg.section_file(section))
+
+    entry = transaction.record_transaction(
+        cfg,
+        action="discover",
+        kind="config",
+        summary="write the discovered values",
+        paths=targets,
+    )
+
+    try:
+        if network_sections:
+            last = cfg.save_network(network_sections)
+        for section, payload in sections.items():
+            if cfg.section_file(section) == "network.yaml":
+                continue
+            merged = dict(cfg.data.get(section) or {})
+            _merge_dict(merged, payload)
+            last = cfg.save_section(section, merged)
+    except OSError as exc:
+        transaction.mark_attempted(cfg, entry, f"write failed: {exc}")
+        print(f"  [FAIL] cannot write the configuration: {exc}")
+        return last, 0
+
+    transaction.mark_applied(cfg, entry, f"wrote {changed} value(s)")
     return last, changed
 
 

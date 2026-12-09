@@ -20,6 +20,7 @@ from collections.abc import Callable, Sequence
 
 from daedalia import __version__
 from daedalia.config import Config, ConfigError, default_config_dir, load
+from daedalia.output import ascii_safe, make_output_safe
 
 
 def _add_common(parser: argparse.ArgumentParser) -> None:
@@ -162,7 +163,9 @@ def _cmd_check(args: argparse.Namespace) -> int:
         for name, spec in cfg.checks().items():
             desc = spec.get("description", "") if isinstance(spec, dict) else ""
             kind = spec.get("type", "") if isinstance(spec, dict) else ""
-            print(f"  {name:24} {kind:8} {desc}")
+            # The description may hold characters the console cannot show.
+            # Degrade them rather than crash the listing.
+            print(f"  {name:24} {kind:8} {ascii_safe(str(desc))}")
         return 0
     return run_check(cfg, args.name)
 
@@ -319,6 +322,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if handler is None:  # pragma: no cover - argparse guards this
         parser.print_help()
         return 2
+    # The console may not be able to represent every character in the
+    # configuration. Make the streams degrade rather than crash, so a
+    # read-only command still answers the question it was asked.
+    make_output_safe()
     try:
         return handler(args)
     except KeyboardInterrupt:

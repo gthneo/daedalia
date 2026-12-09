@@ -70,7 +70,14 @@ def _check_dns(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
 
 @check("http")
 def _check_http(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
-    """Perform an HTTP request and report the status code."""
+    """Perform an HTTP request and report the status code.
+
+    The expected status defaults to the 2xx range. A 3xx, 4xx or 5xx is a
+    failure: an operator asking "does this answer?" wants to hear that the
+    service is broken, not that it answered with an error. An explicit
+    ``expect_status`` overrides the default, and that override may
+    legitimately be a non-2xx code.
+    """
     url = str(spec.get("url", ""))
     if not url:
         return False, "missing url"
@@ -83,8 +90,13 @@ def _check_http(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
         code = exc.code
     except Exception as exc:  # noqa: BLE001 - network failures vary widely
         return False, f"{url} failed: {exc}"
-    if expected is not None and code != int(expected):
-        return False, f"{url} returned {code}, expected {expected}"
+    if expected is not None:
+        wanted = int(expected)
+        if code != wanted:
+            return False, f"{url} returned {code}, expected {wanted}"
+        return True, f"{url} returned {code}"
+    if not 200 <= code < 300:
+        return False, f"{url} returned {code}, expected a 2xx status"
     return True, f"{url} returned {code}"
 
 
@@ -201,13 +213,34 @@ def run_check(cfg: Config, name: str) -> int:
         print(f"unknown check: {name}")
         available = ", ".join(sorted(cfg.checks())) or "none"
         print(f"  known checks: {available}")
+        append(
+            cfg,
+            Record(
+                command="check",
+                target=name,
+                action="none",
+                status="refused",
+                detail={"reason": "unknown check", "known": available},
+            ),
+        )
         return 2
 
     kind = str(spec.get("type", "tcp"))
     impl = CHECKS.get(kind)
     if impl is None:
         print(f"unknown check type: {kind}")
-        print(f"  known types: {', '.join(sorted(CHECKS))}")
+        known = ", ".join(sorted(CHECKS))
+        print(f"  known types: {known}")
+        append(
+            cfg,
+            Record(
+                command="check",
+                target=name,
+                action="none",
+                status="refused",
+                detail={"reason": "unknown check type", "type": kind, "known": known},
+            ),
+        )
         return 2
 
     correlation = new_correlation_id()

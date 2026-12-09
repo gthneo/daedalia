@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from daedalia.config import Config
+from daedalia.output import dumps_json
 
 
 def log_dir(cfg: Config) -> Path:
@@ -185,7 +186,7 @@ def show_log(
 
     if as_json:
         payload = records if not summary else summarise(records)
-        print(json.dumps(payload, indent=2, sort_keys=True))
+        print(dumps_json(payload))
         return 0
 
     if summary:

@@ -4,13 +4,19 @@ The wizard asks for *names* and *roles*, never for raw addresses unless the
 operator wants to type them. That keeps the resulting file free of
 environment-specific guesses: discovery fills the addresses in later, and the
 operator confirms each one.
+
+``init`` writes configuration files, so it writes them as a journalled
+transaction: the original bytes of every file it touches are stored and
+``daedalia rollback`` puts them back. A file it does not own is never
+rewritten, and running the wizard twice does not churn the directory.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from daedalia.config import Config, save
+from daedalia import rollback, transaction
+from daedalia.config import Config
 from daedalia.evidence import Record, append
 
 NETWORK_TEMPLATE: dict[str, Any] = {
@@ -71,21 +77,67 @@ def run_init(cfg: Config, interactive: bool = True) -> int:
         _ask_sites(cfg)
         _ask_dialers(cfg)
 
-    target = save(cfg, "network.yaml", cfg.data)
+    entry = transaction.record_transaction(
+        cfg,
+        action="init",
+        kind="config",
+        summary="create the configuration skeleton",
+        paths=[cfg.root / "network.yaml"],
+    )
+
+    try:
+        target = cfg.save_network()
+    except OSError as exc:
+        transaction.mark_attempted(cfg, entry, f"write failed: {exc}")
+        print(f"  [FAIL] cannot write network.yaml: {exc}")
+        append(
+            cfg,
+            Record(
+                command="init",
+                action="write",
+                status="fail",
+                detail={"message": str(exc), "rollback_id": entry.id},
+            ),
+        )
+        return 1
     print(f"wrote {target}")
 
-    secrets_path = cfg.root / "secrets.yaml"
-    if not secrets_path.exists():
-        secrets_path.write_text(SECRETS_TEMPLATE, encoding="utf-8", newline="\n")
-        print(f"wrote {secrets_path}")
-
-    for name, template in (("checks.yaml", CHECKS_TEMPLATE), ("actions.yaml", ACTIONS_TEMPLATE)):
+    # The example files are only written when they are missing. A file the
+    # operator has since edited is never rewritten. They are journalled too,
+    # so a rollback removes them again.
+    for name, template in (
+        ("secrets.yaml", SECRETS_TEMPLATE),
+        ("checks.yaml", CHECKS_TEMPLATE),
+        ("actions.yaml", ACTIONS_TEMPLATE),
+    ):
         path = cfg.root / name
-        if not path.exists():
-            path.write_text(template, encoding="utf-8", newline="\n")
-            print(f"wrote {path}")
+        if path.exists():
+            continue
+        try:
+            record = rollback.prepare_file(cfg, entry, path)
+        except OSError as exc:
+            print(f"  [FAIL] cannot prepare {name} for rollback: {exc}")
+            continue
+        entry.add_file(record)
+        try:
+            transaction.write_bytes(path, template)
+        except OSError as exc:
+            transaction.mark_attempted(cfg, entry, f"write failed: {exc}")
+            print(f"  [FAIL] cannot write {name}: {exc}")
+            continue
+        print(f"wrote {path}")
 
-    append(cfg, Record(command="init", action="write", status="ok", detail={"root": str(cfg.root)}))
+    transaction.mark_applied(cfg, entry, "wrote the configuration skeleton")
+
+    append(
+        cfg,
+        Record(
+            command="init",
+            action="write",
+            status="ok",
+            detail={"root": str(cfg.root), "rollback_id": entry.id},
+        ),
+    )
     return 0
 
 
