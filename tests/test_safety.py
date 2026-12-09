@@ -178,58 +178,109 @@ def test_the_schema_finding_redacts_the_value(tmp_path: Path) -> None:
 
 
 # -- console safety -------------------------------------------------------
+#: The console encoding the tests force on the child process. It is a
+#: legacy code page that cannot represent every character, which is the
+#: whole point: the tool must survive a console that cannot show its data.
+CONSOLE_ENCODING = "cp936"
+
+#: The fallback used when the platform has no such code page.
+FALLBACK_ENCODING = "latin-1"
+
+
+def _console_encoding() -> str:
+    """Return an encoding this platform actually has.
+
+    ``cp936`` is a Windows code page. On a platform without it the test
+    still means something with any single-byte code page, because the
+    failure mode is the same: a character the console cannot represent.
+    """
+    import codecs
+
+    for candidate in (CONSOLE_ENCODING, "gbk", FALLBACK_ENCODING):
+        try:
+            codecs.lookup(candidate)
+        except LookupError:
+            continue
+        return candidate
+    return "ascii"  # pragma: no cover - every platform has ascii
+
+
 def _run_cli(args: list[str], config_dir: Path, encoding: str) -> subprocess.CompletedProcess[str]:
+    """Run the CLI in a child process with a forced console encoding.
+
+    The child's bytes are decoded explicitly rather than through
+    ``text=True``: the point of the test is a console that cannot encode
+    every character, and the harness must not decode it any better than
+    that console would.
+    """
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = encoding
     env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent / "src")
-    return subprocess.run(
+    proc = subprocess.run(
         [sys.executable, "-m", "daedalia", *args, "--config-dir", str(config_dir)],
         capture_output=True,
-        text=True,
-        env=env,
         timeout=120,
+        env=env,
+    )
+    return subprocess.CompletedProcess(
+        proc.args,
+        proc.returncode,
+        proc.stdout.decode(encoding, errors="replace"),
+        proc.stderr.decode(encoding, errors="replace"),
     )
 
 
 @pytest.fixture()
-def non_ascii_config(tmp_path: Path) -> Path:
+def non_ascii_config(tmp_path: Path, http_server: str) -> Path:
+    """A check whose name and description hold characters a console may not have.
+
+    The check is served by the local fixture server, so the test needs no
+    network and no timing luck.
+    """
     _write(
         tmp_path / "checks.yaml",
-        "checks:\n  nonascii:\n    type: tcp\n    address: 192.0.2.1\n    port: 9\n"
+        "checks:\n  nonascii-check-\u2192:\n    type: http\n"
+        f"    url: {http_server}/ok\n"
         '    description: "arrow \u2192 omega \u03a9 emoji \U0001f600 caf\u00e9"\n',
     )
     return tmp_path
 
 
 def test_a_non_utf8_console_does_not_crash_the_check_listing(non_ascii_config: Path) -> None:
-    proc = _run_cli(["check"], non_ascii_config, "cp936")
+    proc = _run_cli(["check"], non_ascii_config, _console_encoding())
     assert proc.returncode == 0
-    assert "nonascii" in proc.stdout
+    assert "nonascii-check-" in proc.stdout
+    assert "Traceback" not in proc.stderr
+    assert "UnicodeEncodeError" not in proc.stderr
 
 
 def test_a_non_utf8_console_does_not_crash_a_named_check(non_ascii_config: Path) -> None:
-    proc = _run_cli(["check", "nonascii"], non_ascii_config, "cp936")
+    proc = _run_cli(["check", "nonascii-check-\u2192"], non_ascii_config, _console_encoding())
     assert proc.returncode == 0
     assert "[PASS]" in proc.stdout
+    assert "Traceback" not in proc.stderr
+    assert "UnicodeEncodeError" not in proc.stderr
 
 
 def test_a_non_utf8_console_does_not_crash_the_error_path(non_ascii_config: Path) -> None:
-    proc = _run_cli(["check", "does-not-exist"], non_ascii_config, "cp936")
+    proc = _run_cli(["check", "does-not-exist"], non_ascii_config, _console_encoding())
     assert proc.returncode == 2
     assert "unknown check" in proc.stdout + proc.stderr
+    assert "Traceback" not in proc.stderr
+
+
+def test_a_non_utf8_console_does_not_crash_stderr(non_ascii_config: Path) -> None:
+    """The error path must not fail while writing to stderr."""
+    proc = _run_cli(["check", "does-not-exist"], non_ascii_config, _console_encoding())
+    assert proc.stderr == "" or "Traceback" not in proc.stderr
 
 
 def test_json_output_stays_ascii_so_it_survives_any_console(
     non_ascii_config: Path, http_server: str
 ) -> None:
-    _write(
-        non_ascii_config / "checks.yaml",
-        f"checks:\n  nonascii:\n    type: http\n    url: {http_server}/ok\n"
-        '    description: "arrow \u2192 emoji \U0001f600"\n',
-    )
-    proc = _run_cli(["check", "nonascii"], non_ascii_config, "cp936")
+    proc = _run_cli(["check", "nonascii-check-\u2192"], non_ascii_config, _console_encoding())
     assert proc.returncode == 0
-    log = _run_cli(["log", "--json"], non_ascii_config, "cp936")
+    log = _run_cli(["log", "--json"], non_ascii_config, _console_encoding())
     assert log.returncode == 0
     log.stdout.encode("ascii")  # must not raise
 
