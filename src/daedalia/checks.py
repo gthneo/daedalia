@@ -13,8 +13,8 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from daedalia.config import Config
-from daedalia.evidence import Record, append
+from daedalia.config import Config, SecretError, resolve_refs
+from daedalia.evidence import Record, append, new_correlation_id
 
 #: Registry of check implementations keyed by name.
 CHECKS: dict[str, Callable[[Config, dict[str, Any]], tuple[bool, str]]] = {}
@@ -70,7 +70,14 @@ def _check_dns(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
 
 @check("http")
 def _check_http(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
-    """Perform an HTTP request and report the status code."""
+    """Perform an HTTP request and report the status code.
+
+    The expected status defaults to the 2xx range. A 3xx, 4xx or 5xx is a
+    failure: an operator asking "does this answer?" wants to hear that the
+    service is broken, not that it answered with an error. An explicit
+    ``expect_status`` overrides the default, and that override may
+    legitimately be a non-2xx code.
+    """
     url = str(spec.get("url", ""))
     if not url:
         return False, "missing url"
@@ -83,8 +90,13 @@ def _check_http(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
         code = exc.code
     except Exception as exc:  # noqa: BLE001 - network failures vary widely
         return False, f"{url} failed: {exc}"
-    if expected is not None and code != int(expected):
-        return False, f"{url} returned {code}, expected {expected}"
+    if expected is not None:
+        wanted = int(expected)
+        if code != wanted:
+            return False, f"{url} returned {code}, expected {wanted}"
+        return True, f"{url} returned {code}"
+    if not 200 <= code < 300:
+        return False, f"{url} returned {code}, expected a 2xx status"
     return True, f"{url} returned {code}"
 
 
@@ -102,9 +114,14 @@ def _check_tls(cfg: Config, spec: dict[str, Any]) -> tuple[bool, str]:
             socket.create_connection((host, port), timeout=float(spec.get("timeout", 8.0))) as sock,
             context.wrap_socket(sock, server_hostname=server_hostname) as tls,
         ):
-            cert = tls.getpeercert()
-            issuer = _issuer_name(cert)
-            return True, f"{server_hostname}:{port} tls ok, issuer={issuer}"
+            cert = tls.getpeercert() or {}
+            issuer = ""
+            for part in cert.get("issuer", ()) or ():
+                if isinstance(part, tuple) and len(part) == 2:
+                    key, value = part
+                    if key == "organizationName":
+                        issuer = str(value)
+            return True, f"{server_hostname}:{port} tls ok, issuer={issuer or '?'}"
     except Exception as exc:  # noqa: BLE001 - ssl raises many types
         return False, f"{server_hostname}:{port} tls failed: {exc}"
 
@@ -122,7 +139,11 @@ def _issuer_name(cert: Any) -> str:
 
 
 def _resolve_via(name: str, server: str, timeout: float) -> list[str]:
-    """Resolve a name against a specific DNS server, over UDP."""
+    """Resolve a name against a specific DNS server, over UDP.
+
+    Only A records are read, which is all the toolkit needs: a check asks
+    "does this server resolve this name", not "give me every record type".
+    """
     import random
     import struct
 
@@ -137,14 +158,52 @@ def _resolve_via(name: str, server: str, timeout: float) -> list[str]:
         data, _ = sock.recvfrom(4096)
     finally:
         sock.close()
+
     answers: list[str] = []
-    count = struct.unpack(">HHHHHH", data[:12])[3]
+    if len(data) < 12:
+        return answers
+    counts = struct.unpack(">HHHHHH", data[:12])
+    question_count, answer_count = counts[2], counts[3]
     offset = 12
-    for _ in range(count):
-        while data[offset]:
-            offset += data[offset] + 1
-        offset += 5
+
+    # Skip the question section: name, type, class.
+    for _ in range(question_count):
+        offset = _skip_name(data, offset)
+        offset += 4
+    if offset > len(data):
+        return answers
+
+    for _ in range(answer_count):
+        if offset >= len(data):
+            break
+        offset = _skip_name(data, offset)
+        if offset + 10 > len(data):
+            break
+        rtype, _rclass, _ttl, rdlength = struct.unpack(">HHIH", data[offset : offset + 10])
+        offset += 10
+        rdata = data[offset : offset + rdlength]
+        offset += rdlength
+        if rtype == 1 and rdlength == 4:
+            answers.append(socket.inet_ntoa(rdata))
     return answers
+
+
+def _skip_name(data: bytes, offset: int) -> int:
+    """Return the offset just past the name at ``offset``.
+
+    A name is a sequence of length-prefixed labels. A compression pointer
+    (the high two bits set) stands in for a whole name and is two bytes
+    long; it is skipped rather than followed, which is enough here because
+    only the record *after* the name is of interest.
+    """
+    while offset < len(data):
+        length = data[offset]
+        if length & 0xC0 == 0xC0:
+            return offset + 2
+        if length == 0:
+            return offset + 1
+        offset += length + 1
+    return offset
 
 
 def run_check(cfg: Config, name: str) -> int:
@@ -152,15 +211,57 @@ def run_check(cfg: Config, name: str) -> int:
     spec = cfg.checks().get(name)
     if not isinstance(spec, dict):
         print(f"unknown check: {name}")
+        available = ", ".join(sorted(cfg.checks())) or "none"
+        print(f"  known checks: {available}")
+        append(
+            cfg,
+            Record(
+                command="check",
+                target=name,
+                action="none",
+                status="refused",
+                detail={"reason": "unknown check", "known": available},
+            ),
+        )
         return 2
 
     kind = str(spec.get("type", "tcp"))
     impl = CHECKS.get(kind)
     if impl is None:
         print(f"unknown check type: {kind}")
+        known = ", ".join(sorted(CHECKS))
+        print(f"  known types: {known}")
+        append(
+            cfg,
+            Record(
+                command="check",
+                target=name,
+                action="none",
+                status="refused",
+                detail={"reason": "unknown check type", "type": kind, "known": known},
+            ),
+        )
         return 2
 
-    ok, message = impl(cfg, spec)
+    correlation = new_correlation_id()
+    try:
+        resolved = resolve_refs(cfg, spec)
+    except SecretError as exc:
+        print(f"  [FAIL] {name}: {exc}")
+        append(
+            cfg,
+            Record(
+                command="check",
+                target=name,
+                action="read",
+                status="fail",
+                detail={"type": kind, "message": str(exc)},
+                correlation_id=correlation,
+            ),
+        )
+        return 2
+
+    ok, message = impl(cfg, resolved)
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}: {message}")
     append(
         cfg,
@@ -170,6 +271,7 @@ def run_check(cfg: Config, name: str) -> int:
             action="read",
             status="ok" if ok else "fail",
             detail={"type": kind, "message": message},
+            correlation_id=correlation,
         ),
     )
     return 0 if ok else 1
