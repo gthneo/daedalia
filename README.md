@@ -181,6 +181,22 @@ daedalia rollback --id 20260101T120000-a1b2c3 --yes
 `run` does. It refuses to restore from a backup that no longer exists, rather
 than silently destroying the current content.
 
+A journal entry is in one of three states:
+
+| State | Meaning |
+|---|---|
+| `attempted` | Journalled before the change, outcome unknown. A command that timed out leaves this state |
+| `applied` | The change ran and the tool believes it completed |
+| `undone` | The change was rolled back |
+
+An `attempted` entry stays roll-back-able, because a command that was killed
+on a timeout may well have changed something before it died.
+
+`init` and a confirmed `discover` are journalled too: they write
+configuration files, and the original bytes of every file they touch are
+stored. A rollback on a freshly initialised configuration root removes
+`network.yaml` again.
+
 An action must be reversible to be allowed to run. A `command` action declares
 either `undo_argv` (the inverse command) or `backup_file` (a file to copy
 aside and restore); a `copy` action is reversible by construction.
@@ -199,6 +215,15 @@ aside and restore); a `copy` action is reversible by construction.
 | `daedalia log` | Show the evidence trail. |
 | `daedalia rollback` | Undo a recorded mutation. Requires an explicit `--yes`. |
 | `daedalia doctor` | Verify the installation and configuration. |
+
+### Checks
+
+A check asks a question and answers it. Four types ship: `tcp`, `dns`,
+`http` and `tls`.
+
+An `http` check expects a **2xx** status by default: a 503 is a failure with
+a non-zero exit code, not a pass. An explicit `expect_status` overrides the
+default and may name a non-2xx code.
 
 ### The evidence trail
 
@@ -224,6 +249,10 @@ can be pulled out together.
 - `rollback` refuses without `--yes`.
 - `discover` never writes without confirmation; `--dry-run` prints the proposal
   only.
+- A diagnostic never prints a credential value; it names the path, states
+  the remedy, and shows a fixed `<redacted>` marker.
+- The CLI survives a console that cannot represent every character in the
+  configuration: the value is degraded rather than the command crashing.
 - No command writes outside the configuration directory and the log directory
   unless a config entry explicitly grants it.
 

@@ -29,10 +29,12 @@ src/daedalia/
   setup.py        the interactive `init` wizard
   status.py       read-only reporting of the current state
   checks.py       read-only questions about the environment
-  actions.py      mutations, each one recorded before it happens
+  actions.py      mutations, each one journalled before it happens
   rollback.py     the rollback journal and the restore machinery
+  transaction.py  journalled configuration writes (init, discover)
   doctor.py       installation and configuration self-check
   evidence.py     the JSON-lines evidence trail
+  output.py       console safety for a non-UTF-8 terminal
 ```
 
 ### `cli.py` — the command surface
@@ -142,6 +144,39 @@ refuses to restore from a backup that no longer exists: restoring from a
 missing backup would silently destroy the current content, which is exactly
 the failure the rollback exists to prevent.
 
+A journal entry has one of three states, and the distinction exists because
+"did it work?" is not the only question that matters after a failure:
+
+| State | Meaning |
+|---|---|
+| `attempted` | The mutation was prepared and journalled, but the outcome is unknown. A command that timed out leaves this state |
+| `applied` | The mutation ran and the tool believes it completed |
+| `undone` | The mutation was rolled back |
+
+An entry is written in the `attempted` state *before* the child process
+starts. A command that times out may have changed something before it was
+killed; the tool genuinely does not know, and the operator must still be able
+to roll back. The entry therefore stays pending and roll-back-able.
+
+### `transaction.py` — configuration writes are mutations too
+
+`init` and a confirmed `discover` write configuration files, so they go
+through the same journal. The original bytes of every file they create or
+change are copied aside before the first byte is written, and the entry is
+journalled before that. A rollback on a freshly initialised configuration
+root removes `network.yaml` again.
+
+### `output.py` — the console is not always UTF-8
+
+A console running a legacy code page cannot represent every character in a
+configuration value. Rather than letting a read-only command die with a
+`UnicodeEncodeError`, the CLI boundary reconfigures the standard streams to
+degrade an unrepresentable character instead of raising. The value still
+reaches the operator, lossy rather than lost.
+
+Structured output is different: `daedalia log --json` writes pure ASCII, so
+the document is byte-identical across machines and survives any console.
+
 ### `evidence.py` — the trail
 
 Records are newline-delimited JSON, one file per day. Every record carries a
@@ -158,6 +193,11 @@ counts by command and status.
 commands and to be believed when it reports them? That is four checks:
 configuration validity, secret separation, log directory writability, and
 whether any configuration value is still the shipped example value.
+
+A finding never quotes a credential. A diagnostic that prints the secret it
+is complaining about puts the secret into a log file, a terminal
+scrollback and a CI transcript. The finding names the path, states the
+remediation, and shows a fixed `<redacted>` marker in place of the value.
 
 ---
 

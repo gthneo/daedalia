@@ -224,6 +224,18 @@ def _rollback_state(entry: object) -> str:
     return f"changed {getattr(entry, 'target', '')}"
 
 
+def _rollback_label(entry: object) -> str:
+    """Describe the state of a journal entry.
+
+    The state matters to the operator: an ``attempted`` entry means the
+    outcome is unknown, so the rollback is worth doing.
+    """
+    state = getattr(entry, "state", "")
+    if state == "attempted":
+        return "attempted (outcome unknown)"
+    return state or "unknown"
+
+
 def _run_rollback(
     cfg: Config,
     last: int = 1,
@@ -251,7 +263,10 @@ def _run_rollback(
             return 0
         print(f"{len(entries)} pending rollback(s):")
         for entry in entries:
-            print(f"  {entry.id}  {entry.timestamp}  {entry.action:20} {_rollback_state(entry)}")
+            print(
+                f"  {entry.id}  {entry.timestamp}  {entry.action:20} "
+                f"{_rollback_label(entry):26} {_rollback_state(entry)}"
+            )
         return 0
 
     if entry_id:
@@ -272,7 +287,9 @@ def _run_rollback(
 
     print(f"{len(targets)} rollback(s) selected:")
     for entry in targets:
-        print(f"  {entry.id}  {entry.action:20} {_rollback_state(entry)}")
+        print(
+            f"  {entry.id}  {entry.action:20} {_rollback_label(entry):26} {_rollback_state(entry)}"
+        )
 
     if not confirmed:
         print("\nrefusing to roll back without --yes")
@@ -287,6 +304,10 @@ def _run_rollback(
         else:
             failures += 1
         print(f"  [{'OK' if ok else 'FAIL'}] {entry.id}: {message}")
+        if entry.outcome and "not empty" in entry.outcome:
+            # The restore did not reproduce the exact prior state, and the
+            # operator must be told so rather than finding out later.
+            print(f"  [NOTE] {entry.outcome}")
         append(
             cfg,
             Record(

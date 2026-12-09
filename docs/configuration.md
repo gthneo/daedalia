@@ -181,6 +181,12 @@ checks:
 | `url` | string | yes | The URL to fetch |
 | `expect_status` | integer | no | Fail unless this status comes back |
 
+Without `expect_status` the check expects a **2xx** status. A 3xx, 4xx or
+5xx is a failure: an operator asking "does this answer?" wants to hear that
+the service is broken, not that it answered with an error. An explicit
+`expect_status` overrides the default, and that override may legitimately be
+a non-2xx code.
+
 ### `tls`
 
 Completes a TLS handshake and verifies the certificate chain.
@@ -207,6 +213,11 @@ checks:
 Actions live in `actions.yaml` and change something. They refuse to run
 without `--yes`, and every one of them records a rollback entry before it
 executes.
+
+`init` and a confirmed `discover` are journalled too: they are configuration
+writes, and the original bytes of every file they create or change are
+stored. A rollback on a freshly initialised configuration root removes
+`network.yaml` again.
 
 ```yaml
 actions:
