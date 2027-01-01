@@ -1,0 +1,27 @@
+{
+  "site": "example-four-floor-site",
+  "controller": {
+    "address": "192.0.2.1",
+    "secret_ref": "${secret:controller_password}"
+  },
+  "aps": [
+    {"id": "ap-b2", "address": "192.0.2.11", "mac": "02:00:00:00:00:11", "is_wifi6": true},
+    {"id": "ap-b1", "address": "192.0.2.12", "mac": "02:00:00:00:00:12", "is_wifi6": false},
+    {"id": "ap-1a", "address": "192.0.2.13", "mac": "02:00:00:00:00:13", "is_wifi6": false},
+    {"id": "ap-1b", "address": "192.0.2.14", "mac": "02:00:00:00:00:14", "is_wifi6": false},
+    {"id": "ap-2a", "address": "192.0.2.15", "mac": "02:00:00:00:00:15", "is_wifi6": false},
+    {"id": "ap-2b", "address": "192.0.2.16", "mac": "02:00:00:00:00:16", "is_wifi6": false},
+    {"id": "ap-2c", "address": "192.0.2.17", "mac": "02:00:00:00:00:17", "is_wifi6": false}
+  ],
+  "edges": [
+    {"a": "ap-2a", "b": "ap-2b", "weight": 20},
+    {"a": "ap-2b", "b": "ap-2c", "weight": 18},
+    {"a": "ap-2a", "b": "ap-2c", "weight": 12},
+    {"a": "ap-2b", "b": "ap-1a", "weight": 21},
+    {"a": "ap-2b", "b": "ap-1b", "weight": 10},
+    {"a": "ap-1a", "b": "ap-1b", "weight": 19},
+    {"a": "ap-1b", "b": "ap-b1", "weight": 25},
+    {"a": "ap-1a", "b": "ap-b1", "weight": 6},
+    {"a": "ap-b1", "b": "ap-b2", "weight": 4}
+  ]
+}
