@@ -78,12 +78,16 @@ class TestAcPatch(unittest.TestCase):
             cur.write_text(json.dumps({"channel": "1", "power": "10"}), encoding="utf-8")
             des.write_text(json.dumps({"channel": "11", "twt": "null"}), encoding="utf-8")
             self.assertEqual(
-                ac_patch.main(["plan", "--current", str(cur), "--desired", str(des), "--backup", str(bak)]),
+                ac_patch.main(
+                    ["plan", "--current", str(cur), "--desired", str(des), "--backup", str(bak)]
+                ),
                 2,
             )
             bak.write_text(cur.read_text(encoding="utf-8"), encoding="utf-8")
             self.assertEqual(
-                ac_patch.main(["plan", "--current", str(cur), "--desired", str(des), "--backup", str(bak)]),
+                ac_patch.main(
+                    ["plan", "--current", str(cur), "--desired", str(des), "--backup", str(bak)]
+                ),
                 0,
             )
 

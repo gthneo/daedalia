@@ -25,12 +25,8 @@ LQM_RE = re.compile(
     r"txFwFrames=(\d+)\s+txFwFail=(\d+)\s+txFwRetrans=(\d+).*?"
     r"channel\s*=\s*(\d+)"
 )
-AMPDU_RE = re.compile(
-    r"rxAmpdu=(\d+).*?rxholes=(\d+)\s+rxdup=(\d+)\s+rxstuck=(\d+)"
-)
-SCORE_RE = re.compile(
-    r"p95-lat\s*=\s*(\d+).*?p50-lat\s*=\s*(\d+),\s*est-max-thput\s*=\s*(\d+)"
-)
+AMPDU_RE = re.compile(r"rxAmpdu=(\d+).*?rxholes=(\d+)\s+rxdup=(\d+)\s+rxstuck=(\d+)")
+SCORE_RE = re.compile(r"p95-lat\s*=\s*(\d+).*?p50-lat\s*=\s*(\d+),\s*est-max-thput\s*=\s*(\d+)")
 TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})")
 
 
